@@ -1,0 +1,848 @@
+NexGen Telecommunication Pvt Ltd — ISP Management Platform Architecture & Build Plan
+1. Executive Summary
+This document outlines the complete architectural layout and build plan for NexGen Telecommunication Pvt Ltd's ISP management platform. The system is designed as a multi-branch, role-based CRM and billing platform built on Laravel (PHP 8+), MySQL, and Bootstrap 5. It consolidates customer management, invoicing, expense tracking, inventory, field operations, payment gateways, WhatsApp business integration, and RADIUS-based auto-recharge into a single admin-controlled ecosystem.
+
+The core design principle is branch-level isolation with central oversight: the main office retains full control, while each branch (Bhagtanwala, Silanwali, and future locations) operates with scoped access to its own customers, invoices, expenses, and staff. Customer prefixes are auto-generated based on branch selection: NGT for main, NGT-BGT for Bhagtanwala, NGT-SLW for Silanwali.
+
+2. System Architecture Overview
+2.1 Technology Stack
+Layer	Technology	Purpose
+Backend Framework	Laravel 11/12 (PHP 8.2+)	MVC, routing, authentication, queues
+Database	MySQL 8+	Relational data, branch-scoped queries
+Frontend	Bootstrap 5 + Blade Templates	Responsive admin & customer portals
+Authentication	Laravel Breeze/Fortify (customized)	Login, registration, password reset
+RBAC	Spatie Laravel Permission or custom	Role & permission management
+Payment Gateways	JazzCash, EasyPaisa, Bank APIs	Online billing per branch
+WhatsApp	Meta WhatsApp Business Cloud API	Branch-owned number messaging
+RADIUS	FreeRADIUS + custom API bridge	Auto-recharge on payment
+Email	SMTP (configurable per branch)	Bills, welcome, suspension notices
+Queue	Laravel Queues (database/Redis)	Async invoice generation, notifications
+2.2 High-Level Architecture Diagram (Textual)
+text
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         NEXGEN CENTRAL ADMIN PORTAL                          │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐ │
+│  │ Branch Mgmt │  │ Global RBAC │  │ Package     │  │ Payment Gateway     │ │
+│  │ (CRUD)      │  │ (Roles/Perm)│  │ Catalog     │  │ Config (per branch) │ │
+│  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────────────┘ │
+└───────────────────────────────────┬─────────────────────────────────────────┘
+                                    │
+        ┌───────────────────────────┼───────────────────────────┐
+        ▼                           ▼                           ▼
+┌───────────────┐           ┌───────────────┐           ┌───────────────┐
+│ BRANCH: BGT   │           │ BRANCH: SLW   │           │ BRANCH: FUTURE│
+│ (Bhagtanwala) │           │ (Silanwali)   │           │ (Scalable)    │
+│ Prefix: NGT-  │           │ Prefix: NGT-  │           │ Prefix: NGT-  │
+│ BGT           │           │ SLW           │           │ [CODE]        │
+├───────────────┤           ├───────────────┤           ├───────────────┤
+│ • Customers   │           │ • Customers   │           │ • Customers   │
+│ • Invoices    │           │ • Invoices    │           │ • Invoices    │
+│ • Expenses    │           │ • Expenses    │           │ • Expenses    │
+│ • Inventory   │           │ • Inventory   │           │ • Inventory   │
+│ • Staff       │           │ • Staff       │           │ • Staff       │
+│ • WhatsApp    │           │ • WhatsApp    │           │ • WhatsApp    │
+│   (own number)│           │   (own number)│           │   (own number)│
+│ • Payment GW  │           │ • Payment GW  │           │ • Payment GW  │
+└───────┬───────┘           └───────┬───────┘           └───────┬───────┘
+        │                           │                           │
+        └───────────────────────────┼───────────────────────────┘
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         SHARED SERVICES LAYER                                │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐ │
+│  │ RADIUS API  │  │ SMTP Mailer │  │ Invoice DB  │  │ API Gateway         │ │
+│  │ (Auto-      │  │ (Per-branch │  │ (Branch-    │  │ (REST endpoints     │ │
+│  │  recharge)  │  │  config)    │  │  scoped)    │  │  for integrations)  │ │
+│  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────────────┘ │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         CUSTOMER SELF-SERVICE PORTAL                         │
+│  • Login/Register (admin approval)  • Invoice view & payment                 │
+│  • Service availability check       • Complaint submission & tracking        │
+│  • In-app chat with branch          • Package upgrade requests               │
+└─────────────────────────────────────────────────────────────────────────────┘
+3. Database Architecture (Branch-Scoped Design)
+3.1 Core Tables
+branches
+
+Column	Type	Notes
+id	BIGINT PK	
+name	VARCHAR(100)	e.g., "Bhagtanwala", "Silanwali"
+code	VARCHAR(10)	BGT, SLW, MAIN
+prefix	VARCHAR(10)	NGT-BGT, NGT-SLW, NGT
+address	TEXT	
+phone	VARCHAR(20)	
+email	VARCHAR(100)	
+smtp_host	VARCHAR(100)	Per-branch SMTP
+smtp_port	INT	
+smtp_username	VARCHAR(100)	
+smtp_password	TEXT (encrypted)	
+whatsapp_phone_id	VARCHAR(50)	Meta Cloud API phone number ID
+whatsapp_token	TEXT (encrypted)	Permanent system user token
+payment_gateway_config	JSON	JazzCash/EasyPaisa credentials per branch
+is_active	BOOLEAN	
+created_at, updated_at	TIMESTAMP	
+users (extends Laravel default)
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK (nullable)	NULL = main admin
+role_id	BIGINT FK	
+name, email, password		
+phone	VARCHAR(20)	
+is_active	BOOLEAN	Admin can suspend
+approval_status	ENUM	pending, approved, rejected
+created_at, updated_at		
+roles & permissions (Spatie or custom)
+
+Roles: super-admin, branch-manager, sales-staff, technical-staff, customer
+
+Permissions: granular per module (invoices.view, invoices.create, expenses.manage, customers.suspend, etc.)
+
+customers
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK	Scoped to branch
+customer_code	VARCHAR(20) UNIQUE	Auto-generated: {prefix}-{sequence}
+name, email, phone, cnic		
+address, area_id		For coverage mapping
+package_id	BIGINT FK	
+connection_type	ENUM	PPPoE, Hotspot, Static
+radius_username	VARCHAR(50)	For RADIUS auth
+radius_password	TEXT (encrypted)	
+status	ENUM	active, suspended, pending, terminated
+billing_day	INT	Day of month invoice generated
+created_at, updated_at		
+packages
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK (nullable)	NULL = global package
+name	VARCHAR(100)	e.g., "10Mbps Unlimited"
+speed_mbps	INT	
+data_cap_gb	INT (nullable)	NULL = unlimited
+price	DECIMAL(10,2)	
+validity_days	INT	
+is_active	BOOLEAN	
+invoices
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK	Separate invoice sequence per branch
+invoice_number	VARCHAR(30) UNIQUE	{prefix}-INV-{YYYYMM}-{sequence}
+customer_id	BIGINT FK	
+billing_month	VARCHAR(7)	e.g., "2026-12"
+amount	DECIMAL(10,2)	
+tax_amount	DECIMAL(10,2)	
+total_amount	DECIMAL(10,2)	
+status	ENUM	draft, issued, paid, partially_paid, overdue, void
+due_date	DATE	
+paid_at	TIMESTAMP (nullable)	
+payment_method	VARCHAR(50)	jazzcash, easypaisa, bank, cash
+transaction_id	VARCHAR(100)	Gateway reference
+created_at, updated_at		
+expenses
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK	Scoped
+category	VARCHAR(50)	e.g., "Bandwidth", "Salaries", "Maintenance"
+description	TEXT	
+amount	DECIMAL(10,2)	
+expense_date	DATE	
+recorded_by	BIGINT FK (users)	
+created_at, updated_at		
+inventory
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK	Scoped
+item_name	VARCHAR(100)	e.g., "ONU Device", "Router"
+category	VARCHAR(50)	
+quantity	INT	
+unit_cost	DECIMAL(10,2)	
+serial_numbers	JSON	Array of serials
+status	ENUM	in_stock, assigned, defective, returned
+assigned_to_customer_id	BIGINT FK (nullable)	
+created_at, updated_at		
+coverage_areas
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK	
+area_name	VARCHAR(100)	
+city	VARCHAR(50)	
+status	ENUM	active, planned, under_construction
+polygon_coordinates	JSON	For map display
+estimated_completion	DATE (nullable)	For "planned" areas
+complaints
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK	
+customer_id	BIGINT FK	
+assigned_to	BIGINT FK (users, technical staff)	
+subject	VARCHAR(200)	
+description	TEXT	
+priority	ENUM	low, medium, high, critical
+status	ENUM	open, in_progress, resolved, closed
+resolution_notes	TEXT	
+created_at, resolved_at		
+complaint_messages (in-app chat)
+
+Column	Type	Notes
+id	BIGINT PK	
+complaint_id	BIGINT FK	
+sender_type	ENUM	customer, staff
+sender_id	BIGINT	
+message	TEXT	
+attachment_path	VARCHAR(255)	
+created_at		
+sales_leads
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK	
+name, phone, email, address		
+source	ENUM	walk_in, whatsapp, referral, online
+status	ENUM	new, contacted, qualified, converted, lost
+assigned_to	BIGINT FK (sales staff)	
+notes	TEXT	
+converted_customer_id	BIGINT FK (nullable)	
+created_at, updated_at		
+whatsapp_messages (log)
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK	
+customer_id	BIGINT FK (nullable)	
+direction	ENUM	outbound, inbound
+phone_number	VARCHAR(20)	
+message_type	ENUM	invoice, welcome, suspension, complaint_update, chat
+content	TEXT	
+meta_message_id	VARCHAR(100)	WhatsApp API reference
+status	ENUM	sent, delivered, read, failed
+created_at		
+radius_sessions (for auto-recharge tracking)
+
+Column	Type	Notes
+id	BIGINT PK	
+customer_id	BIGINT FK	
+branch_id	BIGINT FK	
+session_start	TIMESTAMP	
+session_end	TIMESTAMP (nullable)	
+bytes_in, bytes_out	BIGINT	
+nas_ip	VARCHAR(45)	
+status	ENUM	active, closed	
+api_keys (for external integrations)
+
+Column	Type	Notes
+id	BIGINT PK	
+branch_id	BIGINT FK (nullable)	NULL = global
+name	VARCHAR(100)	e.g., "RADIUS Bridge", "Mobile App"
+key_hash	VARCHAR(255)	
+permissions	JSON	Scoped permissions
+is_active	BOOLEAN	
+last_used_at	TIMESTAMP	
+4. Module-by-Module Build Plan
+4.1 Authentication & Registration
+Flow:
+
+Customer self-registration: User fills form (name, phone, email, area, package interest). Account created with approval_status = pending.
+
+Admin/Branch Manager approval: Pending users appear in admin dashboard. Approve → account activated, welcome email/SMS sent via branch SMTP/WhatsApp. Reject → user notified.
+
+Login: Standard email/password. Role-based redirect: super-admin → central dashboard; branch-manager → branch dashboard; staff → role-specific dashboard; customer → self-service portal.
+
+Password reset: Laravel built-in token-based reset via email (branch SMTP or global).
+
+Implementation notes:
+
+Use Laravel's MustVerifyEmail optionally for customer email verification.
+
+Admin approval gate: middleware checks approval_status === 'approved' before allowing login.
+
+Registration form includes branch selection (or auto-assigned by area).
+
+4.2 Role-Based Access Control (RBAC)
+Roles:
+
+Role	Scope	Key Permissions
+Super Admin	Global	All modules, branch CRUD, gateway config, SMTP config, user management
+Branch Manager	Own branch	Customers, invoices, expenses, inventory, staff, complaints, WhatsApp, payment config (if delegated)
+Sales Staff	Own branch	Leads, customer creation (pending approval), package viewing
+Technical Staff	Own branch	Complaints (assigned), inventory (view), customer connection details
+Customer	Own account	View invoices, pay online, submit complaints, chat, check coverage
+Implementation:
+
+Use Spatie Laravel Permission (spatie/laravel-permission) for role/permission management.
+
+Middleware: role:branch-manager, permission:invoices.create, etc.
+
+Branch scoping: global scope on models (BranchScope) that filters by auth()->user()->branch_id unless user is super-admin.
+
+Admin can create custom roles and assign granular permissions per branch.
+
+4.3 Branch Management (Central Admin)
+Features:
+
+CRUD for branches: name, code, prefix (auto-suggested: NGT-{CODE}), address, contact.
+
+Per-branch SMTP configuration: host, port, username, password, encryption, from-name, from-address.
+
+Per-branch payment gateway credentials: JazzCash merchant ID/password/integrity salt; EasyPaisa store ID; bank API keys.
+
+Per-branch WhatsApp Business API credentials: phone number ID, permanent token, WABA ID.
+
+Branch activation/deactivation: deactivated branch users cannot login; customers see "service unavailable" message.
+
+Branch-level invoice sequence: each branch maintains its own counter for invoice numbers.
+
+Prefix logic:
+
+php
+// When creating a branch:
+$prefix = $request->code === 'MAIN' ? 'NGT' : 'NGT-' . strtoupper($request->code);
+// Customer code generation:
+$nextSeq = Customer::where('branch_id', $branch->id)->max('id') + 1;
+$customerCode = $prefix . '-' . str_pad($nextSeq, 5, '0', STR_PAD_LEFT);
+// Example: NGT-BGT-00001, NGT-SLW-00042, NGT-00001
+4.4 Package & Service Management
+Features:
+
+Global packages (available to all branches) and branch-specific packages.
+
+Fields: name, speed, data cap, price, validity, tax percentage, setup fee.
+
+Package assignment to customers; upgrade/downgrade workflow (admin approval optional).
+
+Service catalog: internet plans, static IP add-ons, installation services.
+
+Build points:
+
+Package CRUD with branch filter.
+
+Customer package history (audit trail of changes).
+
+Package availability per coverage area (optional: area-specific packages).
+
+4.5 Customer Management
+Features:
+
+Customer list with search/filter by branch, status, area, package.
+
+Customer profile: personal info, connection details (PPPoE username, RADIUS credentials), package, billing history, complaints, documents (CNIC upload).
+
+Status management: active, suspended (admin action or auto-suspension on overdue), terminated.
+
+Bulk actions: suspend, activate, generate invoices.
+
+Customer ID display: prominently show customer_code (e.g., NGT-BGT-00023) for WhatsApp/email communication.
+
+Build points:
+
+Customer creation form: branch auto-selected for branch staff; super-admin can select.
+
+Auto-generate customer_code on save.
+
+Link to RADIUS: store radius_username for provisioning.
+
+KYC document upload (CNIC front/back) with verification status.
+
+4.6 Invoicing & Billing (Branch-Separated)
+Invoice Generation:
+
+Manual: Admin/branch manager generates invoice for a customer for a billing month.
+
+Automated: Scheduled command (daily) checks customers with billing_day = today and generates invoices for current month.
+
+Bulk: Generate for all active customers in a branch.
+
+Invoice Fields:
+
+Invoice number: {branch_prefix}-INV-{YYYYMM}-{sequence} (e.g., NGT-BGT-INV-202612-0001).
+
+Billing month, issue date, due date (configurable: e.g., 7 days from issue).
+
+Line items: package fee, add-ons, tax, discount, late fee.
+
+Total amount, status.
+
+Invoice Database Separation:
+
+Single invoices table with branch_id column.
+
+Global scope ensures branch staff only see their branch's invoices.
+
+Central admin can view all, with branch filter.
+
+Export: per-branch CSV/PDF export for accounting.
+
+Invoice PDF:
+
+Generate PDF using barryvdh/laravel-dompdf or similar.
+
+Include branch branding (logo, address, contact).
+
+Attach to email via SMTP; send link via WhatsApp.
+
+4.7 Expense Management (Branch-Separated)
+Features:
+
+Expense categories: Bandwidth, Salaries, Equipment, Maintenance, Office, Marketing, Other.
+
+Record expense: date, category, description, amount, receipt upload.
+
+Branch-scoped: branch staff see only their branch's expenses.
+
+Reports: monthly expense summary, category breakdown, profit/loss (revenue minus expenses) per branch.
+
+Central admin: consolidated view across all branches.
+
+4.8 Inventory Management (Branch-Separated)
+Features:
+
+Item catalog: name, category (ONU, Router, Cable, Splitter, etc.), unit cost.
+
+Stock tracking: quantity in stock, assigned to customers, defective, returned.
+
+Serial number tracking: JSON array of serials per item batch.
+
+Assignment: link inventory item to customer (e.g., ONU installed at customer premises).
+
+Low-stock alerts (configurable threshold).
+
+Branch-scoped: each branch manages its own inventory.
+
+4.9 Payment Gateway Integration (Per Branch)
+Supported Gateways:
+
+JazzCash: Use pak-pay/pak-pay package (supports JazzCash hosted checkout and direct wallet charge).
+
+EasyPaisa: Same package supports EasyPaisa store ID integration.
+
+Bank API: Custom integration per bank (e.g., HBL, Meezan) via REST API.
+
+Per-Branch Configuration:
+
+Each branch has its own gateway credentials stored in branches.payment_gateway_config (JSON, encrypted).
+
+When a customer pays, the system routes to their branch's configured gateway.
+
+Central admin can override or set global fallback credentials.
+
+Payment Flow:
+
+Customer clicks "Pay Now" on invoice in portal.
+
+System creates payment request with branch-specific credentials.
+
+Redirect to gateway hosted page (JazzCash/EasyPaisa).
+
+Gateway callback → verify signature → mark invoice paid → trigger RADIUS auto-recharge.
+
+Send payment confirmation via SMTP and WhatsApp.
+
+Implementation notes:
+
+Use pak-pay/pak-pay for JazzCash/EasyPaisa.
+
+Store gateway transaction IDs in invoices.transaction_id.
+
+Handle callback verification with hash_equals for signature security.
+
+4.10 RADIUS Auto-Recharge Integration
+Purpose: When a customer makes an online payment, automatically recharge/activate their RADIUS account (extend validity, restore service if suspended).
+
+Architecture:
+
+RADIUS Server: FreeRADIUS (external) with SQL backend or REST API.
+
+Bridge API: Laravel exposes /api/radius/recharge endpoint (protected by API key).
+
+Payment → Recharge Flow:
+
+Payment confirmed (gateway callback).
+Laravel job dispatched: RechargeRadiusAccount.
+Job calls RADIUS bridge API with customer's radius_username, payment amount, and new expiry date.
+RADIUS server updates radcheck/radreply tables or calls its own API.
+If customer was suspended, RADIUS re-enables their account.
+Session context: RADIUS accounting tracks usage; Laravel can poll /api/radius/sessions for active sessions.
+API Endpoints for RADIUS:
+
+Endpoint	Method	Purpose
+/api/radius/recharge	POST	Recharge account on payment
+/api/radius/suspend	POST	Suspend account (admin action)
+/api/radius/activate	POST	Reactivate account
+/api/radius/session-status	GET	Check active session for customer
+/api/radius/usage	GET	Get data usage for billing
+Security:
+
+API key authentication (api_keys table).
+
+Branch-scoped keys: branch's RADIUS bridge key only accesses its own customers.
+
+Rate limiting and IP whitelisting (optional).
+
+4.11 SMTP Email System (Per Branch)
+Features:
+
+Each branch configures its own SMTP settings (host, port, username, password, encryption).
+
+System emails use the branch's SMTP for:
+
+Welcome email (new customer approved).
+
+Invoice notification (with PDF attachment or link).
+
+Payment confirmation.
+
+Suspension notice (overdue invoice).
+
+Reactivation notice (after payment).
+
+Complaint updates.
+
+Central admin can set a global fallback SMTP.
+
+Email templates: customizable per branch (Blade views with branch variables).
+
+Implementation:
+
+Laravel Mail with dynamic mailer configuration:
+
+php
+config(['mail.mailers.branch' => [
+    'transport' => 'smtp',
+    'host' => $branch->smtp_host,
+    'port' => $branch->smtp_port,
+    'username' => $branch->smtp_username,
+    'password' => decrypt($branch->smtp_password),
+    'encryption' => $branch->smtp_encryption,
+]]);
+Mail::mailer('branch')->to($customer->email)->send(new InvoiceMail($invoice));
+Queue emails for reliability.
+
+4.12 WhatsApp Business Integration (Per Branch, Own Number)
+Requirement: Each branch can scan/connect its own WhatsApp Business number and send messages to customers from that official number.
+
+Architecture:
+
+Meta WhatsApp Business Cloud API (recommended for reliability and compliance).
+
+Each branch has its own whatsapp_phone_id and whatsapp_token (permanent system user token).
+
+Coexistence mode: The branch can keep using its WhatsApp Business mobile app while also sending via API on the same number.
+
+Setup Flow for Branch:
+
+Branch manager navigates to Settings → WhatsApp.
+
+Enters Phone Number ID and Permanent Token (from Meta Business Suite).
+
+System verifies credentials via Meta API test call.
+
+Branch's WhatsApp number is now linked to the platform.
+
+Message Types:
+
+Trigger	Template	Content
+New customer approved	welcome_customer	Welcome + customer code + package details
+Invoice generated	invoice_notification	Invoice number, amount, due date, payment link
+Payment received	payment_confirmation	Amount paid, transaction ID, new expiry
+Suspension	service_suspension	Reason (overdue), amount due, payment link
+Complaint update	complaint_update	Ticket ID, status, assigned technician
+Incoming inquiry	(webhook)	Customer replies → routed to branch inbox
+Incoming Message Handling:
+
+Meta sends webhook to /api/whatsapp/webhook (branch-specific routing via phone_number_id).
+
+Verify signature with X-Hub-Signature-256.
+
+Store in whatsapp_messages table.
+
+If message is a new inquiry → create sales_leads entry with source = whatsapp.
+
+If message references a complaint → append to complaint_messages (in-app chat).
+
+Branch staff see incoming messages in a WhatsApp inbox within the CRM.
+
+Implementation:
+
+Use lankadev/whatsapp-cloud-laravel or bymdigital/whatsapp-automation-india for Laravel integration.
+
+Queue outbound messages to avoid rate limits.
+
+Template approval: Meta requires pre-approved templates for business-initiated messages. Admin must submit templates via Meta Business Suite.
+
+4.13 Customer Self-Service Portal
+Features:
+
+Dashboard: Current package, status, next billing date, outstanding balance.
+
+Invoices: List all invoices, view details, download PDF, pay online.
+
+Payment: Pay via branch's configured gateway (JazzCash/EasyPaisa/Bank).
+
+Complaints: Submit new complaint, track status, chat with technical staff.
+
+Coverage Check: Enter address/area → system checks coverage_areas table → shows "Available" (active), "Coming Soon" (planned), or "Not Available".
+
+Profile: Update contact info, view customer code, request package change.
+
+Service Status: View connection status (active/suspended), RADIUS session info (if active).
+
+Registration:
+
+Self-register with name, phone, email, area.
+
+Admin/branch manager approves.
+
+Upon approval: customer code generated, welcome email/WhatsApp sent.
+
+4.14 Complaint & Ticketing System
+Flow:
+
+Customer submits complaint via portal (or WhatsApp inquiry converted to complaint).
+
+Complaint created with branch_id, customer_id, status = open.
+
+Branch manager assigns to technical staff (assigned_to).
+
+Technical staff receives notification (email/in-app).
+
+Staff updates status (in_progress), adds notes.
+
+Customer and staff communicate via in-app chat (complaint_messages table).
+
+Resolution: staff marks resolved, adds resolution notes.
+
+Customer can reopen if issue persists (within configurable window).
+
+Features:
+
+Priority levels: low, medium, high, critical.
+
+SLA tracking: time to first response, time to resolution.
+
+Complaint list with filters: status, priority, assigned staff, date range.
+
+Branch-scoped: technical staff see only their branch's complaints.
+
+Central admin: consolidated view across branches.
+
+4.15 Sales & Leads Module
+Features:
+
+Lead capture: walk-in, WhatsApp inquiry, online form, referral.
+
+Lead pipeline: new → contacted → qualified → converted → lost.
+
+Assignment to sales staff (branch-scoped).
+
+Follow-up reminders (scheduled).
+
+Convert to customer: one-click conversion from qualified lead → customer record (with package selection).
+
+Sales reports: leads by source, conversion rate, revenue by sales staff.
+
+WhatsApp Inquiry Integration:
+
+Incoming WhatsApp message from unknown number → auto-create lead with source = whatsapp, status = new.
+
+Branch staff notified of new lead.
+
+Staff can reply via WhatsApp (using branch's number) from within CRM.
+
+4.16 API Layer (For Embedding & External Integrations)
+Purpose: Allow external systems (RADIUS, mobile apps, accounting software, monitoring tools) to interact with the platform.
+
+Authentication:
+
+API keys (api_keys table) with branch scoping.
+
+Header: X-API-Key: {key}.
+
+Permissions per key (JSON array of allowed endpoints).
+
+Endpoints (v1):
+
+Category	Endpoint	Method	Purpose
+Customers	/api/v1/customers	GET	List (branch-scoped)
+/api/v1/customers/{id}	GET	Detail
+/api/v1/customers	POST	Create (pending approval)
+/api/v1/customers/{id}/status	PATCH	Suspend/activate
+Invoices	/api/v1/invoices	GET	List (branch-scoped)
+/api/v1/invoices/{id}	GET	Detail + PDF URL
+/api/v1/invoices	POST	Generate invoice
+/api/v1/invoices/{id}/mark-paid	POST	Mark paid (for manual/cash)
+Payments	/api/v1/payments	POST	Record payment (gateway callback)
+/api/v1/payments/{id}/verify	GET	Verify transaction
+RADIUS	/api/v1/radius/recharge	POST	Auto-recharge on payment
+/api/v1/radius/suspend	POST	Suspend account
+/api/v1/radius/session	GET	Active session info
+Complaints	/api/v1/complaints	GET/POST	List/create
+/api/v1/complaints/{id}/messages	GET/POST	Chat
+Coverage	/api/v1/coverage/check	GET	Check area availability
+Packages	/api/v1/packages	GET	List available packages
+WhatsApp	/api/v1/whatsapp/send	POST	Send template message
+/api/v1/whatsapp/webhook	POST	Receive incoming (Meta)
+Reports	/api/v1/reports/revenue	GET	Revenue summary (branch-scoped)
+/api/v1/reports/expenses	GET	Expense summary
+Embedding Capabilities:
+
+RADIUS Bridge: External RADIUS server calls /api/v1/radius/recharge on payment confirmation.
+
+Mobile App: Future customer mobile app uses customer endpoints.
+
+Accounting Software: Export invoices/payments via API to QuickBooks/Xero.
+
+Monitoring: External network monitoring tool polls /api/v1/radius/session for active sessions.
+
+4.17 Project & Work Progress Tracking
+Features:
+
+Projects: e.g., "New Fiber Line — Area X", "Network Upgrade — Branch Y".
+
+Project fields: name, branch, description, start date, target completion, status (planning, in_progress, on_hold, completed), progress percentage.
+
+Tasks: sub-items with assigned staff, due dates, status.
+
+Progress updates: staff log updates with notes and photos.
+
+Timeline view: Gantt-style or simple milestone list.
+
+Branch-scoped: branch staff see their branch's projects; central admin sees all.
+
+Use case: Track expansion into new coverage areas (linked to coverage_areas with status under_construction).
+
+4.18 Social Media Integration
+Features:
+
+Links to official social media pages (Facebook, Instagram, Twitter/X, LinkedIn, YouTube) displayed on public website and customer portal.
+
+Social media feed embed (optional): display latest posts via Facebook Graph API or similar.
+
+WhatsApp click-to-chat button on public site.
+
+Social media inquiry tracking: UTM parameters on links to track which platform drives leads.
+
+Implementation:
+
+Store social media URLs in branches or global settings table.
+
+Public-facing website (separate from CRM) displays links.
+
+Optional: Facebook Pixel / Google Analytics integration for tracking.
+
+5. Public-Facing Website (Frontend)
+Purpose: Showcase services, packages, coverage areas, branches, and allow customer registration/inquiry.
+
+Pages:
+
+Home: Hero section, service highlights, coverage map preview, branch list, social media links.
+
+Services: Internet plans, add-ons, business solutions.
+
+Packages: Comparison table (global + branch-specific packages), pricing, features.
+
+Coverage Areas: Interactive map or list of areas with status (Available / Coming Soon / Not Available). Search by city/area.
+
+Branches: List of branches with address, phone, email, map embed. Each branch links to its own "Contact/Inquiry" form.
+
+About: Company info, team, mission.
+
+Contact: General inquiry form (routed to appropriate branch based on selection).
+
+Customer Portal Login: Link to portal.
+
+Register: Customer self-registration form.
+
+Technology: Bootstrap 5, Blade templates, responsive design. Can be part of the same Laravel application (separate route group with public middleware) or a separate lightweight frontend.
+
+6. Admin Dashboard (Central & Branch)
+6.1 Super Admin Dashboard
+Global KPIs: Total customers (all branches), total revenue (month), total outstanding, active complaints, leads pipeline.
+
+Branch Comparison: Revenue by branch, customer count by branch, collection rate by branch.
+
+System Health: RADIUS connectivity, SMTP status, WhatsApp API status, payment gateway status.
+
+Quick Actions: Create branch, create global package, view all invoices, manage users.
+
+6.2 Branch Manager Dashboard
+Branch KPIs: Customers (active/suspended), revenue (month), outstanding invoices, open complaints, leads.
+
+Recent Activity: Latest payments, new customers, complaints assigned.
+
+Quick Actions: Generate invoices (bulk), create customer, record expense, view inventory.
+
+Staff Overview: Sales staff performance, technical staff workload.
+
+6.3 Sales Staff Dashboard
+Leads assigned, follow-ups due, conversion rate.
+
+Quick lead creation.
+
+Customer list (branch-scoped, view-only or create pending).
+
+6.4 Technical Staff Dashboard
+Complaints assigned (open/in_progress).
+
+Inventory assigned to customers.
+
+Quick complaint update.
+
+7. Security & Compliance
+Area	Implementation
+Authentication	Laravel Breeze/Fortify, bcrypt password hashing
+Authorization	RBAC with middleware + global scopes
+Branch Isolation	Global scope on all branch-scoped models
+API Security	API keys (hashed), rate limiting, HTTPS-only
+Payment Security	Gateway signature verification, no card data stored
+WhatsApp Security	Webhook signature verification (X-Hub-Signature-256)
+SMTP Credentials	Encrypted in database (encrypted cast)
+RADIUS Credentials	Encrypted in database
+Audit Trail	Log all admin actions (create/update/delete) with user, timestamp, IP
+Data Backup	Daily MySQL dump, offsite storage
+8. Development Phases (Suggested Roadmap)
+Phase	Duration	Deliverables
+Phase 1: Foundation	2-3 weeks	Laravel setup, auth, RBAC, branch management, user management
+Phase 2: Core CRM	3-4 weeks	Customer CRUD, packages, coverage areas, public website
+Phase 3: Billing	3-4 weeks	Invoice generation, PDF, expense tracking, inventory
+Phase 4: Payments	2-3 weeks	JazzCash/EasyPaisa integration, per-branch config, RADIUS bridge
+Phase 5: Communication	2-3 weeks	SMTP per branch, WhatsApp integration, notification templates
+Phase 6: Support	2-3 weeks	Complaints, in-app chat, sales leads
+Phase 7: Portal & API	2-3 weeks	Customer self-service portal, REST API, embedding endpoints
+Phase 8: Polish	1-2 weeks	Dashboards, reports, testing, deployment
+Total estimated: 17-24 weeks (depending on team size and complexity of bank API integrations).
+
+9. Key Technical Decisions Summary
+Decision	Rationale
+Single Laravel app with branch scoping	Simpler deployment, shared codebase, branch isolation via global scopes
+Per-branch SMTP/WhatsApp/Payment config	Each branch operates independently with its own credentials
+Meta Cloud API for WhatsApp	Official, reliable, supports coexistence with mobile app
+pak-pay/pak-pay for JazzCash/EasyPaisa	Laravel-native, signature verification, supports both gateways
+RADIUS via API bridge	Decouples RADIUS server from billing; supports auto-recharge
+Spatie Permission for RBAC	Battle-tested, granular permissions
+Bootstrap 5 + Blade	Clean, modern, no frontend build complexity
+Invoice numbering with branch prefix	Clear identification, branch-separated sequences
+10. What the Client Should Understand
+Branch isolation is enforced at the database query level: A branch manager in Bhagtanwala cannot see Silanwali's customers, invoices, or expenses—unless the super-admin grants cross-branch visibility.
+
+Customer codes are auto-generated: When a customer is created in Bhagtanwala, their ID becomes NGT-BGT-00001. In Silanwali: NGT-SLW-00001. Main: NGT-00001. This code appears on invoices, WhatsApp messages, and emails.
+
+Payment gateways are configured per branch: Each branch has its own JazzCash/EasyPaisa merchant credentials. When a customer pays, the money goes to that branch's account, not a central account.
+
+WhatsApp messages come from the branch's own number: Bhagtanwala customers receive messages from Bhagtanwala's WhatsApp number. Silanwali customers receive from Silanwali's number. The branch "owns" the customer communication.
+
+RADIUS auto-recharge closes the billing loop: When a customer pays online, the system automatically tells the RADIUS server to extend their validity or reactivate their connection. No manual intervention needed.
+
+The API is the integration layer: The RADIUS server, future mobile app, accounting software, and monitoring tools all connect via the REST API. The API is branch-aware and permission-scoped.
+
+Admin control is absolute: The super-admin can create branches, assign roles, configure gateways, override any action, and view everything. Branch managers have delegated control within their branch only.
+
+The public website drives acquisition: Customers can check coverage, view packages, register, and inquire—all before becoming a customer. Approved registrations flow into the CRM as pending customers.

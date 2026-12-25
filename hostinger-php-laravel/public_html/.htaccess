@@ -1,0 +1,30 @@
+# NexGen ISP Platform — Hostinger Shared Hosting (Apache + PHP + React SPA)
+Options -Indexes
+RewriteEngine On
+
+# Pass Authorization header to PHP (required on Hostinger CGI/LSAPI)
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+# Route /api/* requests to PHP REST API
+RewriteCond %{REQUEST_URI} ^/api/
+RewriteRule ^api/(.*)$ api/index.php [QSA,L]
+
+# Serve install.php directly when requested
+RewriteRule ^install\.php$ install.php [L]
+
+# Block direct HTTP access to private config and storage lock files
+RewriteRule ^(config\.php|storage/.*)$ - [F,L]
+
+# Serve existing static assets (JS, CSS, images, ads.txt, favicon.ico)
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# SPA Fallback for React Router paths (/packages, /coverage, /portal, /admin, /register, /terms)
+RewriteRule ^ index.html [L]
+
+<IfModule mod_headers.c>
+  Header set X-Content-Type-Options "nosniff"
+  Header set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

@@ -1,0 +1,1087 @@
+import React, { useState } from 'react';
+import {
+  CheckSquare,
+  Clock,
+  MessageSquare,
+  Plus,
+  Search,
+  Send,
+  Square,
+  UserCheck,
+  UserPlus,
+} from 'lucide-react';
+import { apiRequest } from '../api/client';
+import { formatCurrencyPKR, hasPermission } from '../shared/ispRules';
+import { COMPLAINT_STATUS_OPTIONS, getComplaintStatusMeta } from '../shared/ncr';
+import type {
+  Branch,
+  Complaint,
+  ComplaintMessage,
+  ConnectionType,
+  CoverageArea,
+  CoverageStatus,
+  Customer,
+  LeadSource,
+  Package,
+  Project,
+  SalesLead,
+  User,
+} from '../shared/types';
+
+/* ================= CUSTOMERS VIEW ================= */
+export const CustomersView: React.FC<{
+  activeUser: User;
+  branches: Branch[];
+  customers: Customer[];
+  packages: Package[];
+  coverageAreas: CoverageArea[];
+  onRefresh: () => Promise<void>;
+}> = ({ activeUser, branches, customers, packages, coverageAreas, onRefresh }) => {
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [showCreate, setShowCreate] = useState(false);
+  const [form, setForm] = useState({
+    branchId: activeUser.branchId ?? branches[0]?.id ?? 1,
+    name: '',
+    email: '',
+    phone: '',
+    cnic: '',
+    address: '',
+    areaId: coverageAreas[0]?.id ?? '',
+    packageId: packages[0]?.id ?? 1,
+    connectionType: 'PPPoE' as ConnectionType,
+    billingDay: 1,
+  });
+  const [error, setError] = useState<string | null>(null);
+
+  const canManage = hasPermission(activeUser.role, 'customers.manage');
+  const canSuspend = hasPermission(activeUser.role, 'customers.suspend');
+
+  const filtered = customers.filter((c) => {
+    const matchStatus = statusFilter === 'all' || c.status === statusFilter;
+    const q = search.trim().toLowerCase();
+    const matchQuery =
+      !q ||
+      c.name.toLowerCase().includes(q) ||
+      c.customerCode.toLowerCase().includes(q) ||
+      c.phone.toLowerCase().includes(q) ||
+      c.radiusUsername.toLowerCase().includes(q);
+    return matchStatus && matchQuery;
+  });
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiRequest(
+        '/api/customers',
+        {
+          method: 'POST',
+          body: JSON.stringify(form),
+        },
+        activeUser.id
+      );
+      setShowCreate(false);
+      setForm({ ...form, name: '', email: '', phone: '', cnic: '', address: '' });
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create customer');
+    }
+  };
+
+  const handleToggleStatus = async (cust: Customer) => {
+    const nextStatus = cust.status === 'active' ? 'suspended' : 'active';
+    await apiRequest(
+      `/api/customers/${cust.id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      },
+      activeUser.id
+    );
+    await onRefresh();
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search code, name, RADIUS..."
+              className="pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg w-64"
+            />
+          </div>
+          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+            {['all', 'active', 'suspended', 'pending'].map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer capitalize ${
+                  statusFilter === st
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => setShowCreate(!showCreate)}
+            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" /> New Customer
+          </button>
+        )}
+      </div>
+
+      {showCreate && (
+        <form
+          onSubmit={handleCreate}
+          className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-base font-semibold text-slate-900">
+              Provision New Subscriber
+            </h3>
+            <span className="text-xs text-slate-500">
+              Customer code auto-generated from branch prefix
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {activeUser.role === 'super-admin' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Branch</label>
+                <select
+                  value={form.branchId}
+                  onChange={(e) => setForm({ ...form, branchId: Number(e.target.value) })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.prefix})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Full Name</label>
+              <input
+                required
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="Subscriber name"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Phone</label>
+              <input
+                required
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                placeholder="+92 301 0000000"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
+              <input
+                required
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                placeholder="subscriber@domain.com"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">CNIC</label>
+              <input
+                value={form.cnic}
+                onChange={(e) => setForm({ ...form, cnic: e.target.value })}
+                placeholder="38403-0000000-0"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Package</label>
+              <select
+                value={form.packageId}
+                onChange={(e) => setForm({ ...form, packageId: Number(e.target.value) })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                {packages.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({formatCurrencyPKR(p.price)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Connection</label>
+              <select
+                value={form.connectionType}
+                onChange={(e) =>
+                  setForm({ ...form, connectionType: e.target.value as ConnectionType })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="PPPoE">PPPoE</option>
+                <option value="Hotspot">Hotspot</option>
+                <option value="Static">Static IP</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-700 mb-1">Address</label>
+              <input
+                required
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+                placeholder="Street address"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+          {error && <p className="text-xs text-red-700">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCreate(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
+            >
+              Save Customer
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                <th className="py-3 px-4">Customer Code</th>
+                <th className="py-3 px-4">Subscriber</th>
+                <th className="py-3 px-4">Branch</th>
+                <th className="py-3 px-4">Plan & RADIUS</th>
+                <th className="py-3 px-4">Expiry</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.map((c) => {
+                const branch = branches.find((b) => b.id === c.branchId);
+                const pkg = packages.find((p) => p.id === c.packageId);
+                return (
+                  <tr key={c.id} className="hover:bg-slate-50">
+                    <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-700">
+                      {c.customerCode}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="font-medium text-slate-900">{c.name}</div>
+                      <div className="text-xs text-slate-500 font-mono">
+                        {c.phone} · {c.cnic}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-600">
+                      {branch?.name ?? `Branch #${c.branchId}`}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="text-xs font-medium text-slate-900">{pkg?.name}</div>
+                      <div className="text-xs font-mono text-slate-500">
+                        {c.connectionType} · {c.radiusUsername}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums">
+                      {c.radiusExpiry}
+                    </td>
+                    <td className="py-3 px-4 text-xs font-semibold">
+                      <span
+                        className={
+                          c.status === 'active'
+                            ? 'text-emerald-700'
+                            : c.status === 'suspended'
+                              ? 'text-red-700'
+                              : 'text-amber-700'
+                        }
+                      >
+                        {c.status.toUpperCase()}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      {canSuspend && c.status !== 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleStatus(c)}
+                          className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                        >
+                          {c.status === 'active' ? 'Suspend' : 'Activate'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ================= COMPLAINTS & CHAT VIEW ================= */
+type ComplaintFilter = 'all' | 'mine' | 'open_delayed' | 'cleared_resolved';
+
+export const ComplaintsView: React.FC<{
+  activeUser: User;
+  complaints: Complaint[];
+  complaintMessages: ComplaintMessage[];
+  customers: Customer[];
+  users: User[];
+  assignableStaff?: Array<{ id: number; name: string; role: string; branchId: number | null }>;
+  onRefresh: () => Promise<void>;
+}> = ({
+  activeUser,
+  complaints,
+  complaintMessages,
+  customers,
+  users,
+  assignableStaff,
+  onRefresh,
+}) => {
+  const [filter, setFilter] = useState<ComplaintFilter>('all');
+  const [selectedId, setSelectedId] = useState<number | null>(complaints[0]?.id ?? null);
+  const [chatText, setChatText] = useState('');
+  const [statusDraft, setStatusDraft] = useState<string>('');
+  const [staffReplyDraft, setStaffReplyDraft] = useState('');
+  const [savingStatus, setSavingStatus] = useState(false);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
+
+  const canAssign = activeUser.role === 'super-admin' || activeUser.role === 'branch-manager';
+
+  const staffPool =
+    assignableStaff && assignableStaff.length > 0
+      ? assignableStaff
+      : users
+          .filter((u) => u.role !== 'customer')
+          .map((u) => ({ id: u.id, name: u.name, role: u.role, branchId: u.branchId }));
+
+  const filteredComplaints = complaints.filter((c) => {
+    if (filter === 'mine') return c.assignedToUserId === activeUser.id;
+    if (filter === 'open_delayed') {
+      return (
+        c.status === 'open' ||
+        c.status === 'assigned' ||
+        c.status === 'in_progress' ||
+        c.status === 'delayed' ||
+        c.status === 'pending_parts' ||
+        c.status === 'not_cleared'
+      );
+    }
+    if (filter === 'cleared_resolved') {
+      return c.status === 'cleared' || c.status === 'resolved' || c.status === 'closed';
+    }
+    return true;
+  });
+
+  const activeComplaint =
+    filteredComplaints.find((c) => c.id === selectedId) ?? filteredComplaints[0] ?? null;
+
+  const branchStaffForActive = activeComplaint
+    ? staffPool.filter(
+        (s) =>
+          s.role === 'super-admin' ||
+          s.branchId === null ||
+          s.branchId === activeComplaint.branchId
+      )
+    : staffPool;
+
+  const effectiveStatusDraft = statusDraft || activeComplaint?.status || 'open';
+
+  const messages = activeComplaint
+    ? complaintMessages.filter((m) => m.complaintId === activeComplaint.id)
+    : [];
+
+  const handleSelectComplaint = (c: Complaint) => {
+    setSelectedId(c.id);
+    setStatusDraft(c.status);
+    setStaffReplyDraft('');
+    setActionMsg(null);
+    setActionErr(null);
+  };
+
+  const handleUpdate = async (
+    id: number,
+    patch: {
+      status?: string;
+      assignedToUserId?: number | null;
+      resolutionNotes?: string;
+      staffReply?: string;
+    },
+    successText?: string
+  ) => {
+    setActionMsg(null);
+    setActionErr(null);
+    setSavingStatus(true);
+    try {
+      await apiRequest(
+        `/api/complaints/${id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        },
+        activeUser.id
+      );
+      if (successText) setActionMsg(successText);
+      await onRefresh();
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Failed to update complaint.');
+    } finally {
+      setSavingStatus(false);
+    }
+  };
+
+  const handleSendStatusReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeComplaint) return;
+    const reply = staffReplyDraft.trim();
+    await handleUpdate(
+      activeComplaint.id,
+      {
+        status: effectiveStatusDraft,
+        staffReply: reply || undefined,
+        resolutionNotes: reply || activeComplaint.resolutionNotes,
+      },
+      'Assignment status & reply saved.'
+    );
+    setStaffReplyDraft('');
+  };
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeComplaint || !chatText.trim()) return;
+    setActionErr(null);
+    try {
+      await apiRequest(
+        `/api/complaints/${activeComplaint.id}/messages`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ message: chatText }),
+        },
+        activeUser.id
+      );
+      setChatText('');
+      await onRefresh();
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Failed to send message.');
+    }
+  };
+
+  const filterTabs: Array<{ id: ComplaintFilter; label: string }> = [
+    { id: 'all', label: `All (${complaints.length})` },
+    {
+      id: 'mine',
+      label: `Assigned to Me (${complaints.filter((c) => c.assignedToUserId === activeUser.id).length})`,
+    },
+    { id: 'open_delayed', label: 'Open / Delayed' },
+    { id: 'cleared_resolved', label: 'Cleared / Resolved' },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {filterTabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setFilter(t.id)}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+              filter === t.id
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Support Tickets ({filteredComplaints.length})
+            </h2>
+          </div>
+          {filteredComplaints.length === 0 ? (
+            <div className="p-6 text-sm text-slate-500 text-center">
+              No complaints match this filter.
+            </div>
+          ) : (
+            filteredComplaints.map((c) => {
+              const cust = customers.find((cu) => cu.id === c.customerId);
+              const meta = getComplaintStatusMeta(c.status);
+              const assignee = staffPool.find((s) => s.id === c.assignedToUserId);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => handleSelectComplaint(c)}
+                  className={`w-full text-left p-4 cursor-pointer transition-colors ${
+                    activeComplaint?.id === c.id ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 font-mono">
+                    <span>
+                      #{c.id} · {cust?.customerCode ?? `Customer #${c.customerId}`}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 text-[10px] font-sans font-semibold border rounded-md ${meta.color}`}
+                    >
+                      {meta.label}
+                    </span>
+                  </div>
+                  <div className="font-medium text-sm text-slate-900 mt-1">{c.subject}</div>
+                  <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span>Priority: {c.priority}</span>
+                    <span>· {cust?.name}</span>
+                    {assignee && (
+                      <span className="text-indigo-700 font-medium inline-flex items-center gap-0.5">
+                        · <UserCheck className="w-3 h-3" /> {assignee.name}
+                      </span>
+                    )}
+                  </div>
+                  {c.staffLastReply && (
+                    <div className="mt-1.5 text-[11px] text-slate-600 line-clamp-1 italic">
+                      Latest reply: {c.staffLastReply}
+                    </div>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 flex flex-col space-y-4">
+          {activeComplaint ? (
+            <>
+              <div className="pb-4 border-b border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                      <span className="font-mono text-xs text-slate-500">
+                        Ticket #{activeComplaint.id}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 text-[11px] font-semibold border rounded-md ${
+                          getComplaintStatusMeta(activeComplaint.status).color
+                        }`}
+                      >
+                        {getComplaintStatusMeta(activeComplaint.status).label}
+                      </span>
+                    </div>
+                    <h3 className="font-display text-lg font-semibold text-slate-900">
+                      {activeComplaint.subject}
+                    </h3>
+                    <p className="text-sm text-slate-600 mt-1">{activeComplaint.description}</p>
+                  </div>
+
+                  {canAssign ? (
+                    <div className="flex flex-col gap-1 min-w-[180px]">
+                      <label
+                        htmlFor="complaint-assignee"
+                        className="text-[11px] font-semibold text-slate-600"
+                      >
+                        Assign to Staff
+                      </label>
+                      <select
+                        id="complaint-assignee"
+                        aria-label="Assign Staff"
+                        value={activeComplaint.assignedToUserId ?? ''}
+                        disabled={savingStatus}
+                        onChange={(e) => {
+                          const nextAssignee = e.target.value ? Number(e.target.value) : null;
+                          handleUpdate(
+                            activeComplaint.id,
+                            { assignedToUserId: nextAssignee },
+                            nextAssignee
+                              ? 'Complaint assigned to staff member.'
+                              : 'Complaint unassigned.'
+                          );
+                        }}
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="">Unassigned</option>
+                        {branchStaffForActive.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.role.replace('-', ' ')})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">
+                      Assigned:{' '}
+                      <span className="font-semibold text-slate-900">
+                        {staffPool.find((s) => s.id === activeComplaint.assignedToUserId)?.name ??
+                          'Unassigned'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {activeComplaint.staffLastReply && (
+                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span className="font-semibold text-slate-700 inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5" /> Latest Staff Status Reply
+                      </span>
+                      <span>
+                        {activeComplaint.staffUpdatedByName ?? 'Staff'}
+                        {activeComplaint.staffUpdatedAt
+                          ? ` · ${activeComplaint.staffUpdatedAt.slice(0, 16).replace('T', ' ')}`
+                          : ''}
+                      </span>
+                    </div>
+                    <p className="text-slate-900 font-medium">{activeComplaint.staffLastReply}</p>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleSendStatusReply}
+                  className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5"
+                >
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                    Update Assignment Status & Reply
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <select
+                      aria-label="Assignment Status"
+                      value={effectiveStatusDraft}
+                      onChange={(e) => setStatusDraft(e.target.value)}
+                      className="sm:col-span-4 px-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
+                    >
+                      {COMPLAINT_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={staffReplyDraft}
+                      onChange={(e) => setStaffReplyDraft(e.target.value)}
+                      placeholder="Reply: e.g. Cleared — fiber splice fixed, or Delayed due to weather..."
+                      className="sm:col-span-8 px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] text-slate-500">
+                      Visible to managers and customer inside the Customer Portal.
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingStatus}
+                      className="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      {savingStatus ? 'Saving...' : 'Send Status Update'}
+                    </button>
+                  </div>
+                </form>
+
+                {actionMsg && (
+                  <div className="px-3 py-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
+                    {actionMsg}
+                  </div>
+                )}
+                {actionErr && (
+                  <div className="px-3 py-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
+                    {actionErr}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex-1 space-y-3 min-h-[220px] max-h-[320px] overflow-y-auto pr-1">
+                {messages.length === 0 ? (
+                  <p className="text-xs text-slate-500">No messages recorded on this ticket yet.</p>
+                ) : (
+                  messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`p-3 rounded-lg text-sm max-w-[85%] ${
+                        m.senderType === 'staff'
+                          ? 'ml-auto bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-900'
+                      }`}
+                    >
+                      <div className="text-[11px] opacity-75 mb-1 flex items-center gap-1.5">
+                        <MessageSquare className="w-3 h-3" />
+                        {m.senderName} · {m.createdAt.slice(0, 16).replace('T', ' ')}
+                      </div>
+                      <p>{m.message}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <form onSubmit={handleSend} className="pt-3 border-t border-slate-200 flex gap-2">
+                <input
+                  type="text"
+                  value={chatText}
+                  onChange={(e) => setChatText(e.target.value)}
+                  placeholder="Write a direct chat reply to customer..."
+                  className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" /> Reply
+                </button>
+              </form>
+            </>
+          ) : (
+            <p className="text-sm text-slate-500">No complaints in this branch.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ================= SALES LEADS VIEW ================= */
+export const LeadsView: React.FC<{
+  activeUser: User;
+  branches: Branch[];
+  leads: SalesLead[];
+  packages: Package[];
+  onRefresh: () => Promise<void>;
+}> = ({ activeUser, branches, leads, packages, onRefresh }) => {
+  const [form, setForm] = useState({
+    branchId: activeUser.branchId ?? branches[0]?.id ?? 1,
+    name: '',
+    phone: '',
+    email: '',
+    address: '',
+    source: 'walk_in' as LeadSource,
+    notes: '',
+  });
+
+  const handleAddLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiRequest(
+      '/api/leads',
+      {
+        method: 'POST',
+        body: JSON.stringify(form),
+      },
+      activeUser.id
+    );
+    setForm({ ...form, name: '', phone: '', email: '', address: '', notes: '' });
+    await onRefresh();
+  };
+
+  const handleConvert = async (leadId: number) => {
+    await apiRequest(
+      `/api/leads/${leadId}/convert`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ packageId: packages[0]?.id }),
+      },
+      activeUser.id
+    );
+    await onRefresh();
+  };
+
+  return (
+    <div className="space-y-6">
+      <form
+        onSubmit={handleAddLead}
+        className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
+      >
+        <div className="sm:col-span-1">
+          <label className="block text-xs font-medium text-slate-700 mb-1">Lead Name</label>
+          <input
+            required
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            placeholder="Prospect"
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+          />
+        </div>
+        <div className="sm:col-span-1">
+          <label className="block text-xs font-medium text-slate-700 mb-1">Phone</label>
+          <input
+            required
+            value={form.phone}
+            onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            placeholder="+92..."
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+          />
+        </div>
+        <div className="sm:col-span-1">
+          <label className="block text-xs font-medium text-slate-700 mb-1">Source</label>
+          <select
+            value={form.source}
+            onChange={(e) => setForm({ ...form, source: e.target.value as LeadSource })}
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+          >
+            <option value="walk_in">Walk-in</option>
+            <option value="whatsapp">WhatsApp</option>
+            <option value="referral">Referral</option>
+            <option value="online">Online</option>
+          </select>
+        </div>
+        <div className="sm:col-span-2">
+          <label className="block text-xs font-medium text-slate-700 mb-1">Inquiry Notes</label>
+          <input
+            value={form.notes}
+            onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            placeholder="Requested speed or location"
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+          />
+        </div>
+        <button
+          type="submit"
+          className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer h-[38px]"
+        >
+          Add Lead
+        </button>
+      </form>
+
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <table className="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+              <th className="py-3 px-4">Prospect</th>
+              <th className="py-3 px-4">Branch</th>
+              <th className="py-3 px-4">Source</th>
+              <th className="py-3 px-4">Notes</th>
+              <th className="py-3 px-4">Status</th>
+              <th className="py-3 px-4 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {leads.map((l) => {
+              const branch = branches.find((b) => b.id === l.branchId);
+              return (
+                <tr key={l.id} className="hover:bg-slate-50">
+                  <td className="py-3 px-4">
+                    <div className="font-medium text-slate-900">{l.name}</div>
+                    <div className="text-xs font-mono text-slate-500">{l.phone}</div>
+                  </td>
+                  <td className="py-3 px-4 text-xs text-slate-600">{branch?.name}</td>
+                  <td className="py-3 px-4 text-xs uppercase text-slate-600">{l.source}</td>
+                  <td className="py-3 px-4 text-xs text-slate-600 max-w-xs">{l.notes}</td>
+                  <td className="py-3 px-4 text-xs font-semibold uppercase text-slate-800">
+                    {l.status}
+                  </td>
+                  <td className="py-3 px-4 text-right">
+                    {l.status !== 'converted' && (
+                      <button
+                        type="button"
+                        onClick={() => handleConvert(l.id)}
+                        className="px-3 py-1.5 text-xs font-semibold text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-50 cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" /> Convert to Customer
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+/* ================= PROJECTS & COVERAGE AREAS VIEW ================= */
+export const ProjectsAndCoverageView: React.FC<{
+  activeUser: User;
+  branches: Branch[];
+  projects: Project[];
+  coverageAreas: CoverageArea[];
+  onRefresh: () => Promise<void>;
+}> = ({ activeUser, branches, projects, coverageAreas, onRefresh }) => {
+  const [areaForm, setAreaForm] = useState({
+    branchId: activeUser.branchId ?? branches[0]?.id ?? 1,
+    areaName: '',
+    city: '',
+    status: 'active' as CoverageStatus,
+    householdsCovered: 250,
+  });
+
+  const handleToggleTask = async (projectId: number, taskId: number, done: boolean) => {
+    await apiRequest(
+      `/api/projects/${projectId}/tasks/${taskId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ done }),
+      },
+      activeUser.id
+    );
+    await onRefresh();
+  };
+
+  const handleAddArea = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiRequest(
+      '/api/coverage',
+      {
+        method: 'POST',
+        body: JSON.stringify(areaForm),
+      },
+      activeUser.id
+    );
+    setAreaForm({ ...areaForm, areaName: '', city: '' });
+    await onRefresh();
+  };
+
+  return (
+    <div className="space-y-8">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {projects.map((p) => {
+          const branch = branches.find((b) => b.id === p.branchId);
+          return (
+            <div key={p.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="text-xs text-slate-500">
+                    {branch?.name} · Target {p.targetCompletion}
+                  </div>
+                  <h3 className="font-display text-base font-semibold text-slate-900 mt-0.5">
+                    {p.name}
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1">{p.description}</p>
+                </div>
+                <span className="font-mono text-sm font-bold text-blue-700 tabular-nums">
+                  {p.progressPercent}%
+                </span>
+              </div>
+              <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-blue-700 transition-all"
+                  style={{ width: `${p.progressPercent}%` }}
+                />
+              </div>
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                {p.tasks.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => handleToggleTask(p.id, t.id, !t.done)}
+                    className="w-full flex items-center justify-between text-left text-xs py-1.5 hover:bg-slate-50 rounded px-1 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 text-slate-800">
+                      {t.done ? (
+                        <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                      )}
+                      <span className={t.done ? 'line-through text-slate-400' : ''}>
+                        {t.title}
+                      </span>
+                    </span>
+                    <span className="font-mono text-slate-500 shrink-0 ml-2">{t.dueDate}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <h3 className="font-display text-base font-semibold text-slate-900">
+          Coverage Areas Registry
+        </h3>
+        <form onSubmit={handleAddArea} className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+          <input
+            required
+            value={areaForm.areaName}
+            onChange={(e) => setAreaForm({ ...areaForm, areaName: e.target.value })}
+            placeholder="Area / Block Name"
+            className="px-3 py-2 text-sm border border-slate-300 rounded-lg sm:col-span-2"
+          />
+          <input
+            required
+            value={areaForm.city}
+            onChange={(e) => setAreaForm({ ...areaForm, city: e.target.value })}
+            placeholder="City"
+            className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+          />
+          <select
+            value={areaForm.status}
+            onChange={(e) =>
+              setAreaForm({ ...areaForm, status: e.target.value as CoverageStatus })
+            }
+            className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+          >
+            <option value="active">Active</option>
+            <option value="under_construction">Under Construction</option>
+            <option value="planned">Planned</option>
+          </select>
+          <button
+            type="submit"
+            className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
+          >
+            Add Coverage Zone
+          </button>
+        </form>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                <th className="py-2.5 px-4">Area</th>
+                <th className="py-2.5 px-4">City</th>
+                <th className="py-2.5 px-4">Branch</th>
+                <th className="py-2.5 px-4">Status</th>
+                <th className="py-2.5 px-4 text-right">Premises</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {coverageAreas.map((a) => (
+                <tr key={a.id}>
+                  <td className="py-2.5 px-4 font-medium text-slate-900">{a.areaName}</td>
+                  <td className="py-2.5 px-4 text-slate-600">{a.city}</td>
+                  <td className="py-2.5 px-4 text-xs text-slate-500">
+                    {branches.find((b) => b.id === a.branchId)?.name}
+                  </td>
+                  <td className="py-2.5 px-4 text-xs font-semibold uppercase text-slate-700">
+                    {a.status.replace('_', ' ')}
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                    {a.householdsCovered.toLocaleString()}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};

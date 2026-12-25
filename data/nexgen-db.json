@@ -1,0 +1,2856 @@
+{
+  "branches": [
+    {
+      "id": 1,
+      "name": "Main Office (Sargodha HQ)",
+      "code": "MAIN",
+      "prefix": "NGT",
+      "city": "Sargodha",
+      "address": "Plot 14, University Road, Sargodha",
+      "phone": "+92 48 3720100",
+      "email": "hq@nexgentelecom.pk",
+      "smtp": {
+        "host": "smtp.nexgentelecom.pk",
+        "port": 587,
+        "username": "billing-hq@nexgentelecom.pk",
+        "encryption": "tls",
+        "fromName": "NexGen Telecom HQ Billing",
+        "fromAddress": "billing-hq@nexgentelecom.pk",
+        "configured": true
+      },
+      "whatsapp": {
+        "phoneNumberId": "109482710045112",
+        "displayPhone": "+92 300 8400100",
+        "wabaId": "WABA-NGT-MAIN-01",
+        "coexistenceEnabled": true,
+        "connected": true
+      },
+      "paymentGateway": {
+        "jazzcashMerchantId": "MC_NGT_MAIN_8821",
+        "jazzcashEnabled": true,
+        "easypaisaStoreId": "EP_NGT_MAIN_4410",
+        "easypaisaEnabled": true,
+        "bankName": "Meezan Bank",
+        "bankAccountTitle": "NexGen Telecommunication Pvt Ltd",
+        "bankIban": "PK42MEZN0002810104492011",
+        "bankApiEnabled": true
+      },
+      "socialLinks": {
+        "facebook": "https://facebook.com/nexgentelecompk",
+        "instagram": "https://instagram.com/nexgentelecompk",
+        "linkedin": "https://linkedin.com/company/nexgen-telecommunication",
+        "youtube": "https://youtube.com/@nexgentelecom",
+        "whatsappClickToChat": "https://wa.me/923008400100"
+      },
+      "isActive": true,
+      "createdAt": "2026-01-10T08:00:00Z",
+      "allowedModules": [
+        "customers",
+        "invoices",
+        "expenses",
+        "packages",
+        "inventory",
+        "complaints",
+        "leads",
+        "projects",
+        "communications",
+        "users",
+        "branches",
+        "ai"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Bhagtanwala Branch",
+      "code": "BGT",
+      "prefix": "NGT-BGT",
+      "city": "Bhagtanwala",
+      "address": "Main Chowk Plaza, 2nd Floor, Bhagtanwala",
+      "phone": "+92 48 6501122",
+      "email": "bhagtanwala@nexgentelecom.pk",
+      "smtp": {
+        "host": "smtp.nexgentelecom.pk",
+        "port": 587,
+        "username": "bgt-desk@nexgentelecom.pk",
+        "encryption": "tls",
+        "fromName": "NexGen Bhagtanwala Desk",
+        "fromAddress": "bgt-desk@nexgentelecom.pk",
+        "configured": true
+      },
+      "whatsapp": {
+        "phoneNumberId": "109482710045229",
+        "displayPhone": "+92 301 8400200",
+        "wabaId": "WABA-NGT-BGT-02",
+        "coexistenceEnabled": true,
+        "connected": true
+      },
+      "paymentGateway": {
+        "jazzcashMerchantId": "MC_NGT_BGT_3109",
+        "jazzcashEnabled": true,
+        "easypaisaStoreId": "EP_NGT_BGT_9912",
+        "easypaisaEnabled": true,
+        "bankName": "HBL",
+        "bankAccountTitle": "NexGen Telecom Bhagtanwala",
+        "bankIban": "PK19HABB0011287900421003",
+        "bankApiEnabled": false
+      },
+      "socialLinks": {
+        "facebook": "https://facebook.com/nexgenbhagtanwala",
+        "whatsappClickToChat": "https://wa.me/923018400200"
+      },
+      "isActive": true,
+      "createdAt": "2026-02-01T09:00:00Z",
+      "allowedModules": [
+        "customers",
+        "invoices",
+        "expenses",
+        "packages",
+        "inventory",
+        "complaints",
+        "leads",
+        "projects",
+        "communications",
+        "users",
+        "branches",
+        "ai"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Silanwali Branch",
+      "code": "SLW",
+      "prefix": "NGT-SLW",
+      "city": "Silanwali",
+      "address": "Station Road, Opposite MCB Bank, Silanwali",
+      "phone": "+92 48 6532244",
+      "email": "silanwali@nexgentelecom.pk",
+      "smtp": {
+        "host": "smtp.nexgentelecom.pk",
+        "port": 587,
+        "username": "slw-desk@nexgentelecom.pk",
+        "encryption": "tls",
+        "fromName": "NexGen Silanwali Desk",
+        "fromAddress": "slw-desk@nexgentelecom.pk",
+        "configured": true
+      },
+      "whatsapp": {
+        "phoneNumberId": "109482710045388",
+        "displayPhone": "+92 302 8400300",
+        "wabaId": "WABA-NGT-SLW-03",
+        "coexistenceEnabled": true,
+        "connected": true
+      },
+      "paymentGateway": {
+        "jazzcashMerchantId": "MC_NGT_SLW_7740",
+        "jazzcashEnabled": true,
+        "easypaisaStoreId": "EP_NGT_SLW_5521",
+        "easypaisaEnabled": true,
+        "bankName": "Meezan Bank",
+        "bankAccountTitle": "NexGen Telecom Silanwali",
+        "bankIban": "PK88MEZN0004920103381920",
+        "bankApiEnabled": true
+      },
+      "socialLinks": {
+        "facebook": "https://facebook.com/nexgensilanwali",
+        "whatsappClickToChat": "https://wa.me/923028400300"
+      },
+      "isActive": true,
+      "createdAt": "2026-03-12T10:00:00Z",
+      "allowedModules": [
+        "customers",
+        "invoices",
+        "expenses",
+        "packages",
+        "inventory",
+        "complaints",
+        "leads",
+        "projects",
+        "communications",
+        "users",
+        "branches",
+        "ai"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": 1,
+      "branchId": null,
+      "role": "super-admin",
+      "name": "Tariq Mahmood",
+      "email": "admin@nexgentelecom.pk",
+      "phone": "+92 300 8400100",
+      "isActive": true,
+      "approvalStatus": "approved",
+      "createdAt": "2026-01-10T08:00:00Z"
+    },
+    {
+      "id": 2,
+      "branchId": 2,
+      "role": "branch-manager",
+      "name": "Usman Farooq",
+      "email": "usman.bgt@nexgentelecom.pk",
+      "phone": "+92 301 8400201",
+      "isActive": true,
+      "approvalStatus": "approved",
+      "createdAt": "2026-02-01T09:30:00Z"
+    },
+    {
+      "id": 3,
+      "branchId": 3,
+      "role": "branch-manager",
+      "name": "Kamran Akram",
+      "email": "kamran.slw@nexgentelecom.pk",
+      "phone": "+92 302 8400301",
+      "isActive": true,
+      "approvalStatus": "approved",
+      "createdAt": "2026-03-12T10:30:00Z"
+    },
+    {
+      "id": 4,
+      "branchId": 2,
+      "role": "sales-staff",
+      "name": "Hina Riaz",
+      "email": "hina.sales@nexgentelecom.pk",
+      "phone": "+92 321 7104422",
+      "isActive": true,
+      "approvalStatus": "approved",
+      "createdAt": "2026-04-05T11:00:00Z"
+    },
+    {
+      "id": 5,
+      "branchId": 2,
+      "role": "technical-staff",
+      "name": "Bilal Ahmed",
+      "email": "bilal.noc@nexgentelecom.pk",
+      "phone": "+92 333 6509981",
+      "isActive": true,
+      "approvalStatus": "approved",
+      "createdAt": "2026-04-08T12:00:00Z"
+    },
+    {
+      "id": 6,
+      "branchId": 3,
+      "role": "technical-staff",
+      "name": "Zeeshan Raza",
+      "email": "zeeshan.noc@nexgentelecom.pk",
+      "phone": "+92 345 6537712",
+      "isActive": true,
+      "approvalStatus": "approved",
+      "createdAt": "2026-04-15T12:00:00Z"
+    },
+    {
+      "id": 7,
+      "branchId": 2,
+      "role": "customer",
+      "name": "Hamza Nawaz",
+      "email": "hamza.nawaz@gmail.com",
+      "phone": "+92 301 5510290",
+      "isActive": true,
+      "approvalStatus": "approved",
+      "customerId": 2,
+      "createdAt": "2026-06-14T14:00:00Z"
+    },
+    {
+      "id": 8,
+      "branchId": 3,
+      "role": "customer",
+      "name": "Sadia Parveen",
+      "email": "sadia.slw@outlook.com",
+      "phone": "+92 302 6618821",
+      "isActive": false,
+      "approvalStatus": "pending",
+      "customerId": 6,
+      "createdAt": "2026-12-20T16:15:00Z"
+    }
+  ],
+  "packages": [
+    {
+      "id": 6,
+      "branchId": null,
+      "name": "Diamond 4 Mbps",
+      "speedMbps": 4,
+      "dataCapGb": null,
+      "price": 1300,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 2000,
+      "category": "domestic",
+      "isActive": true,
+      "description": "Reliable everyday fiber broadband for browsing, online classes, and steady home connectivity.",
+      "features": [
+        "Stable Speed",
+        "Steady Ping",
+        "No Data Caps"
+      ]
+    },
+    {
+      "id": 7,
+      "branchId": null,
+      "name": "Diamond 6 Mbps",
+      "speedMbps": 6,
+      "dataCapGb": null,
+      "price": 1600,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 2000,
+      "category": "domestic",
+      "isActive": true,
+      "description": "Reliable everyday fiber broadband for browsing, online classes, and steady home connectivity.",
+      "features": [
+        "Stable Speed",
+        "Steady Ping",
+        "No Data Caps"
+      ]
+    },
+    {
+      "id": 8,
+      "branchId": null,
+      "name": "Diamond 8 Mbps",
+      "speedMbps": 8,
+      "dataCapGb": null,
+      "price": 2000,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 2000,
+      "category": "domestic",
+      "isActive": true,
+      "description": "Balanced home broadband for smooth HD streaming, remote work, and everyday gaming.",
+      "features": [
+        "Stable Speed",
+        "Low Latency",
+        "HD Streaming Ready"
+      ]
+    },
+    {
+      "id": 1,
+      "branchId": null,
+      "name": "Diamond 10 Mbps",
+      "speedMbps": 10,
+      "dataCapGb": null,
+      "price": 2300,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 2000,
+      "category": "domestic",
+      "isActive": true,
+      "description": "Balanced home broadband for smooth HD streaming, remote work, and everyday gaming.",
+      "features": [
+        "Stable Speed",
+        "Low Latency",
+        "HD Streaming Ready"
+      ]
+    },
+    {
+      "id": 4,
+      "branchId": null,
+      "name": "Diamond 15 Mbps",
+      "speedMbps": 15,
+      "dataCapGb": null,
+      "price": 3000,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 2000,
+      "category": "domestic",
+      "isActive": true,
+      "description": "Fast family fiber tuned for 4K streaming, online gaming, video calls, and multiple devices.",
+      "features": [
+        "Consistent Speed",
+        "Low Ping",
+        "Multi-Device Ready"
+      ]
+    },
+    {
+      "id": 2,
+      "branchId": null,
+      "name": "Diamond 20 Mbps",
+      "speedMbps": 20,
+      "dataCapGb": null,
+      "price": 3300,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 2000,
+      "category": "domestic",
+      "isActive": true,
+      "description": "Fast family fiber tuned for 4K streaming, online gaming, video calls, and multiple devices.",
+      "features": [
+        "Consistent Speed",
+        "Low Ping",
+        "Multi-Device Ready"
+      ]
+    },
+    {
+      "id": 9,
+      "branchId": null,
+      "name": "True 10 Mbps",
+      "speedMbps": 10,
+      "dataCapGb": null,
+      "price": 2800,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 0,
+      "category": "business",
+      "isActive": true,
+      "description": "Dependable office fiber delivering stable speed and responsive uptime for daily operations.",
+      "features": [
+        "Stable Speed",
+        "Low Ping",
+        "Priority Support"
+      ]
+    },
+    {
+      "id": 10,
+      "branchId": null,
+      "name": "True 15 Mbps",
+      "speedMbps": 15,
+      "dataCapGb": null,
+      "price": 3300,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 0,
+      "category": "business",
+      "isActive": true,
+      "description": "Dependable office fiber delivering stable speed and responsive uptime for daily operations.",
+      "features": [
+        "Stable Speed",
+        "Low Ping",
+        "Priority Support"
+      ]
+    },
+    {
+      "id": 11,
+      "branchId": null,
+      "name": "True 20 Mbps",
+      "speedMbps": 20,
+      "dataCapGb": null,
+      "price": 3900,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 0,
+      "category": "business",
+      "isActive": true,
+      "description": "Dependable office fiber delivering stable speed and responsive uptime for daily operations.",
+      "features": [
+        "Stable Speed",
+        "Low Ping",
+        "Priority Support"
+      ]
+    },
+    {
+      "id": 5,
+      "branchId": null,
+      "name": "True 30 Mbps",
+      "speedMbps": 30,
+      "dataCapGb": null,
+      "price": 4600,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 0,
+      "category": "business",
+      "isActive": true,
+      "description": "Consistent business broadband built for cloud apps, VoIP calling, and growing teams.",
+      "features": [
+        "Stable Throughput",
+        "Low Latency",
+        "Static IP Ready"
+      ]
+    },
+    {
+      "id": 12,
+      "branchId": null,
+      "name": "True 40 Mbps",
+      "speedMbps": 40,
+      "dataCapGb": null,
+      "price": 5400,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 0,
+      "category": "business",
+      "isActive": true,
+      "description": "Consistent business broadband built for cloud apps, VoIP calling, and growing teams.",
+      "features": [
+        "Stable Throughput",
+        "Low Latency",
+        "Static IP Ready"
+      ]
+    },
+    {
+      "id": 3,
+      "branchId": null,
+      "name": "True 50 Mbps",
+      "speedMbps": 50,
+      "dataCapGb": null,
+      "price": 6300,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 0,
+      "category": "business",
+      "isActive": true,
+      "description": "Consistent business broadband built for cloud apps, VoIP calling, and growing teams.",
+      "features": [
+        "Stable Throughput",
+        "Low Latency",
+        "Static IP Ready"
+      ]
+    },
+    {
+      "id": 13,
+      "branchId": null,
+      "name": "True 60 Mbps",
+      "speedMbps": 60,
+      "dataCapGb": null,
+      "price": 7500,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 0,
+      "category": "business",
+      "isActive": true,
+      "description": "High-capacity commercial optical link engineered for busy offices and heavy multi-user workloads.",
+      "features": [
+        "Maximum Stability",
+        "Ultra-Low Ping",
+        "Priority NOC Support"
+      ]
+    },
+    {
+      "id": 14,
+      "branchId": null,
+      "name": "True 80 Mbps",
+      "speedMbps": 80,
+      "dataCapGb": null,
+      "price": 9500,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 0,
+      "category": "business",
+      "isActive": true,
+      "description": "High-capacity commercial optical link engineered for busy offices and heavy multi-user workloads.",
+      "features": [
+        "Maximum Stability",
+        "Ultra-Low Ping",
+        "Priority NOC Support"
+      ]
+    },
+    {
+      "id": 15,
+      "branchId": null,
+      "name": "True 100 Mbps",
+      "speedMbps": 100,
+      "dataCapGb": null,
+      "price": 12000,
+      "validityDays": 30,
+      "taxPercent": 0,
+      "setupFee": 0,
+      "category": "business",
+      "isActive": true,
+      "description": "High-capacity commercial optical link engineered for busy offices and heavy multi-user workloads.",
+      "features": [
+        "Maximum Stability",
+        "Ultra-Low Ping",
+        "Priority NOC Support"
+      ]
+    }
+  ],
+  "coverageAreas": [
+    {
+      "id": 1,
+      "branchId": 1,
+      "areaName": "Satellite Town Block A-D",
+      "city": "Sargodha",
+      "status": "active",
+      "estimatedCompletion": null,
+      "householdsCovered": 1450
+    },
+    {
+      "id": 2,
+      "branchId": 2,
+      "areaName": "Model Town Bhagtanwala",
+      "city": "Bhagtanwala",
+      "status": "active",
+      "estimatedCompletion": null,
+      "householdsCovered": 620
+    },
+    {
+      "id": 3,
+      "branchId": 2,
+      "areaName": "Chak 78 NB Rural Fiber",
+      "city": "Bhagtanwala",
+      "status": "planned",
+      "estimatedCompletion": "2027-03-01",
+      "householdsCovered": 0
+    },
+    {
+      "id": 4,
+      "branchId": 3,
+      "areaName": "Silanwali Main Bazaar & Colony",
+      "city": "Silanwali",
+      "status": "active",
+      "estimatedCompletion": null,
+      "householdsCovered": 890
+    },
+    {
+      "id": 5,
+      "branchId": 3,
+      "areaName": "Chak 124 SB Extension",
+      "city": "Silanwali",
+      "status": "under_construction",
+      "estimatedCompletion": "2027-01-25",
+      "householdsCovered": 0
+    }
+  ],
+  "customers": [
+    {
+      "id": 7,
+      "branchId": 2,
+      "customerCode": "NGT-BGT-00003",
+      "name": "Rana Electronics BGT",
+      "email": "rana@bgt.pk",
+      "phone": "+92 301 7778899",
+      "cnic": "38403-0000000-0",
+      "address": "Main Bazaar Bhagtanwala",
+      "areaId": 2,
+      "packageId": 1,
+      "connectionType": "PPPoE",
+      "radiusUsername": "bgt_ranaelectr_7",
+      "status": "active",
+      "billingDay": 1,
+      "radiusExpiry": "2027-01-20",
+      "kycVerified": true,
+      "createdAt": "2026-12-21T11:41:09.973Z"
+    },
+    {
+      "id": 1,
+      "branchId": 1,
+      "customerCode": "NGT-00001",
+      "name": "Al-Fatah Diagnostics Center",
+      "email": "it@alfatahlab.pk",
+      "phone": "+92 300 6012233",
+      "cnic": "38403-1122334-1",
+      "address": "18 Satellite Town Block B, Sargodha",
+      "areaId": 1,
+      "packageId": 3,
+      "connectionType": "Static",
+      "radiusUsername": "ngt_alfatah_hq",
+      "status": "active",
+      "billingDay": 1,
+      "radiusExpiry": "2027-01-05",
+      "kycVerified": true,
+      "createdAt": "2026-05-01T10:00:00Z"
+    },
+    {
+      "id": 2,
+      "branchId": 2,
+      "customerCode": "NGT-BGT-00001",
+      "name": "Hamza Nawaz",
+      "email": "hamza.nawaz@gmail.com",
+      "phone": "+92 301 5510290",
+      "cnic": "38401-4490123-5",
+      "address": "House 12, Street 3, Model Town Bhagtanwala",
+      "areaId": 2,
+      "packageId": 2,
+      "connectionType": "PPPoE",
+      "radiusUsername": "bgt_hamza_01",
+      "status": "active",
+      "billingDay": 5,
+      "radiusExpiry": "2027-01-27",
+      "kycVerified": true,
+      "createdAt": "2026-06-14T14:00:00Z"
+    },
+    {
+      "id": 3,
+      "branchId": 2,
+      "customerCode": "NGT-BGT-00002",
+      "name": "Chaudhary Traders & Rice Mills",
+      "email": "accounts@chaudharymills.pk",
+      "phone": "+92 300 7641190",
+      "cnic": "38401-9920112-3",
+      "address": "Plot 4, Grain Market, Bhagtanwala",
+      "areaId": 2,
+      "packageId": 3,
+      "connectionType": "Static",
+      "radiusUsername": "bgt_chaudhary_02",
+      "status": "suspended",
+      "billingDay": 1,
+      "radiusExpiry": "2026-12-10",
+      "kycVerified": true,
+      "createdAt": "2026-07-09T09:15:00Z"
+    },
+    {
+      "id": 4,
+      "branchId": 3,
+      "customerCode": "NGT-SLW-00001",
+      "name": "Dr. Naveed Clinic",
+      "email": "clinic.naveed@gmail.com",
+      "phone": "+92 302 7781209",
+      "cnic": "38404-2231009-7",
+      "address": "Station Road, Silanwali",
+      "areaId": 4,
+      "packageId": 5,
+      "connectionType": "PPPoE",
+      "radiusUsername": "slw_naveed_01",
+      "status": "active",
+      "billingDay": 10,
+      "radiusExpiry": "2027-01-10",
+      "kycVerified": true,
+      "createdAt": "2026-08-03T11:30:00Z"
+    },
+    {
+      "id": 5,
+      "branchId": 3,
+      "customerCode": "NGT-SLW-00002",
+      "name": "Faisal Hardware Store",
+      "email": "faisal.hw@yahoo.com",
+      "phone": "+92 345 8810922",
+      "cnic": "38404-5521004-9",
+      "address": "Shop 9, Main Bazaar, Silanwali",
+      "areaId": 4,
+      "packageId": 1,
+      "connectionType": "PPPoE",
+      "radiusUsername": "slw_faisal_02",
+      "status": "active",
+      "billingDay": 15,
+      "radiusExpiry": "2027-01-15",
+      "kycVerified": true,
+      "createdAt": "2026-09-12T13:20:00Z"
+    },
+    {
+      "id": 6,
+      "branchId": 3,
+      "customerCode": "NGT-SLW-00003",
+      "name": "Sadia Parveen",
+      "email": "sadia.slw@outlook.com",
+      "phone": "+92 302 6618821",
+      "cnic": "38404-7731201-2",
+      "address": "Street 7, Officer Colony, Silanwali",
+      "areaId": 4,
+      "packageId": 2,
+      "connectionType": "PPPoE",
+      "radiusUsername": "slw_sadia_03",
+      "status": "pending",
+      "billingDay": 20,
+      "radiusExpiry": "2026-12-20",
+      "kycVerified": false,
+      "createdAt": "2026-12-20T16:15:00Z"
+    }
+  ],
+  "invoices": [
+    {
+      "id": 1,
+      "branchId": 1,
+      "invoiceNumber": "NGT-INV-202612-0001",
+      "customerId": 1,
+      "billingMonth": "2026-12",
+      "amount": 6800,
+      "taxAmount": 1020,
+      "discountAmount": 0,
+      "totalAmount": 7820,
+      "status": "paid",
+      "issueDate": "2026-12-01",
+      "dueDate": "2026-12-08",
+      "paidAt": "2026-12-04T11:20:00Z",
+      "paymentMethod": "bank",
+      "transactionId": "MZN-20261204-88210"
+    },
+    {
+      "id": 2,
+      "branchId": 2,
+      "invoiceNumber": "NGT-BGT-INV-202612-0001",
+      "customerId": 2,
+      "billingMonth": "2026-12",
+      "amount": 3400,
+      "taxAmount": 510,
+      "discountAmount": 0,
+      "totalAmount": 3910,
+      "status": "paid",
+      "issueDate": "2026-12-05",
+      "dueDate": "2026-12-25",
+      "paidAt": "2026-12-21T11:42:36.136Z",
+      "paymentMethod": "jazzcash",
+      "transactionId": "JC-BGT-614979"
+    },
+    {
+      "id": 3,
+      "branchId": 2,
+      "invoiceNumber": "NGT-BGT-INV-202612-0002",
+      "customerId": 3,
+      "billingMonth": "2026-12",
+      "amount": 6800,
+      "taxAmount": 1020,
+      "discountAmount": 0,
+      "totalAmount": 7820,
+      "status": "overdue",
+      "issueDate": "2026-12-01",
+      "dueDate": "2026-12-08"
+    },
+    {
+      "id": 4,
+      "branchId": 3,
+      "invoiceNumber": "NGT-SLW-INV-202612-0001",
+      "customerId": 4,
+      "billingMonth": "2026-12",
+      "amount": 4500,
+      "taxAmount": 675,
+      "discountAmount": 0,
+      "totalAmount": 5175,
+      "status": "paid",
+      "issueDate": "2026-12-10",
+      "dueDate": "2026-12-17",
+      "paidAt": "2026-12-12T15:40:00Z",
+      "paymentMethod": "jazzcash",
+      "transactionId": "JC-BGT-9910482"
+    },
+    {
+      "id": 5,
+      "branchId": 3,
+      "invoiceNumber": "NGT-SLW-INV-202612-0002",
+      "customerId": 5,
+      "billingMonth": "2026-12",
+      "amount": 2200,
+      "taxAmount": 330,
+      "discountAmount": 0,
+      "totalAmount": 2530,
+      "status": "issued",
+      "issueDate": "2026-12-15",
+      "dueDate": "2026-12-22"
+    }
+  ],
+  "expenses": [
+    {
+      "id": 1,
+      "branchId": 1,
+      "category": "Bandwidth",
+      "description": "PIE / Transworld 10G Upstream CIR Transit",
+      "amount": 145000,
+      "expenseDate": "2026-12-02",
+      "recordedByName": "Tariq Mahmood",
+      "createdAt": "2026-12-02T10:00:00Z"
+    },
+    {
+      "id": 2,
+      "branchId": 2,
+      "category": "Salaries",
+      "description": "Bhagtanwala branch field & desk staff payroll",
+      "amount": 82000,
+      "expenseDate": "2026-12-05",
+      "recordedByName": "Usman Farooq",
+      "createdAt": "2026-12-05T10:00:00Z"
+    },
+    {
+      "id": 3,
+      "branchId": 2,
+      "category": "Maintenance",
+      "description": "ODF splicing & pole rehabilitation Model Town",
+      "amount": 14500,
+      "expenseDate": "2026-12-14",
+      "recordedByName": "Usman Farooq",
+      "createdAt": "2026-12-14T16:00:00Z"
+    },
+    {
+      "id": 4,
+      "branchId": 3,
+      "category": "Equipment",
+      "description": "Silanwali backup LiFePO4 battery bank for OLT rack",
+      "amount": 48000,
+      "expenseDate": "2026-12-11",
+      "recordedByName": "Kamran Akram",
+      "createdAt": "2026-12-11T12:00:00Z"
+    }
+  ],
+  "inventory": [
+    {
+      "id": 1,
+      "branchId": 2,
+      "itemName": "ZTE F660 GPON ONU Dual-Band",
+      "category": "ONU",
+      "quantity": 18,
+      "minThreshold": 8,
+      "unitCost": 4800,
+      "serialNumbers": [
+        "ZTE-BGT-4011",
+        "ZTE-BGT-4012",
+        "ZTE-BGT-4013"
+      ],
+      "status": "in_stock",
+      "assignedToCustomerId": null,
+      "updatedAt": "2026-12-15T09:00:00Z"
+    },
+    {
+      "id": 2,
+      "branchId": 2,
+      "itemName": "MikroTik hAP ac2 Enterprise CPE",
+      "category": "Router",
+      "quantity": 1,
+      "minThreshold": 3,
+      "unitCost": 14500,
+      "serialNumbers": [
+        "MTK-BGT-9004"
+      ],
+      "status": "assigned",
+      "assignedToCustomerId": 2,
+      "updatedAt": "2026-06-14T14:00:00Z"
+    },
+    {
+      "id": 3,
+      "branchId": 3,
+      "itemName": "FTTH 2-Core Drop Cable (1000m Drum)",
+      "category": "Cable",
+      "quantity": 4,
+      "minThreshold": 2,
+      "unitCost": 19000,
+      "serialNumbers": [
+        "DRUM-SLW-11",
+        "DRUM-SLW-12",
+        "DRUM-SLW-13",
+        "DRUM-SLW-14"
+      ],
+      "status": "in_stock",
+      "assignedToCustomerId": null,
+      "updatedAt": "2026-12-10T10:00:00Z"
+    },
+    {
+      "id": 4,
+      "branchId": 3,
+      "itemName": "1:8 PLC Optical Splitter",
+      "category": "Splitter",
+      "quantity": 3,
+      "minThreshold": 5,
+      "unitCost": 1600,
+      "serialNumbers": [
+        "SPL-SLW-01",
+        "SPL-SLW-02",
+        "SPL-SLW-03"
+      ],
+      "status": "in_stock",
+      "assignedToCustomerId": null,
+      "updatedAt": "2026-12-18T11:30:00Z"
+    }
+  ],
+  "complaints": [
+    {
+      "id": 1,
+      "branchId": 2,
+      "customerId": 2,
+      "assignedToUserId": 5,
+      "subject": "Intermittent packet loss after 8 PM",
+      "description": "Optical signal attenuation fluctuates between -24dBm and -28dBm during evening hours.",
+      "priority": "high",
+      "status": "in_progress",
+      "resolutionNotes": "",
+      "createdAt": "2026-12-19T19:40:00Z",
+      "resolvedAt": null
+    },
+    {
+      "id": 2,
+      "branchId": 3,
+      "customerId": 4,
+      "assignedToUserId": 6,
+      "subject": "Static IP PTR record configuration",
+      "description": "Need reverse DNS entry updated for clinic PACS imaging server.",
+      "priority": "medium",
+      "status": "resolved",
+      "resolutionNotes": "Updated PTR record in core DNS and verified ping/lookup.",
+      "createdAt": "2026-12-15T10:20:00Z",
+      "resolvedAt": "2026-12-16T11:05:00Z"
+    }
+  ],
+  "complaintMessages": [
+    {
+      "id": 1,
+      "complaintId": 1,
+      "senderType": "customer",
+      "senderId": 2,
+      "senderName": "Hamza Nawaz",
+      "message": "ONU PON LED blinked red twice around 8:15 PM yesterday.",
+      "createdAt": "2026-12-19T19:42:00Z"
+    },
+    {
+      "id": 2,
+      "complaintId": 1,
+      "senderType": "staff",
+      "senderId": 5,
+      "senderName": "Bilal Ahmed (NOC)",
+      "message": "Checking FAT-04 distribution box splice loss in Model Town Street 3. Technician visit scheduled for 2 PM.",
+      "createdAt": "2026-12-20T09:15:00Z"
+    }
+  ],
+  "salesLeads": [
+    {
+      "id": 1,
+      "branchId": 2,
+      "name": "Al-Karam Textile Depot",
+      "phone": "+92 300 7781234",
+      "email": "ops@alkaramdepot.pk",
+      "address": "College Road, Bhagtanwala",
+      "source": "whatsapp",
+      "status": "qualified",
+      "assignedToUserId": 4,
+      "notes": "Inquired via Bhagtanwala WhatsApp number for 50Mbps dedicated business line.",
+      "convertedCustomerId": null,
+      "createdAt": "2026-12-18T11:00:00Z"
+    },
+    {
+      "id": 2,
+      "branchId": 3,
+      "name": "Silanwali Grammar School",
+      "phone": "+92 321 6530091",
+      "email": "principal@sgs.edu.pk",
+      "address": "Near Civil Hospital, Silanwali",
+      "source": "referral",
+      "status": "new",
+      "assignedToUserId": null,
+      "notes": "Needs 30Mbps commercial connection + 2 Wi-Fi access points.",
+      "convertedCustomerId": null,
+      "createdAt": "2026-12-20T13:30:00Z"
+    }
+  ],
+  "projects": [
+    {
+      "id": 1,
+      "branchId": 3,
+      "name": "Chak 124 SB Overhead Fiber Rollout",
+      "description": "4.5 km 24-core ADSS backbone deployment and 6 FAT enclosures serving 280 homes.",
+      "coverageAreaId": 5,
+      "startDate": "2026-11-20",
+      "targetCompletion": "2027-01-25",
+      "status": "in_progress",
+      "progressPercent": 65,
+      "tasks": [
+        {
+          "id": 1,
+          "title": "Pole hardware & tension clamp installation",
+          "assigneeName": "Zeeshan Raza",
+          "dueDate": "2026-12-10",
+          "done": true
+        },
+        {
+          "id": 2,
+          "title": "24-core ADSS stringing & mid-span joints",
+          "assigneeName": "Zeeshan Raza",
+          "dueDate": "2026-12-28",
+          "done": true
+        },
+        {
+          "id": 3,
+          "title": "FAT splitter splicing & OTDR certification",
+          "assigneeName": "Kamran Akram",
+          "dueDate": "2027-01-15",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "branchId": 2,
+      "name": "Bhagtanwala OLT Redundant Uplink",
+      "description": "Dual 10G SFP+ ring protection to Sargodha HQ core router.",
+      "coverageAreaId": 2,
+      "startDate": "2026-12-01",
+      "targetCompletion": "2027-01-10",
+      "status": "in_progress",
+      "progressPercent": 50,
+      "tasks": [
+        {
+          "id": 1,
+          "title": "Configure BGP / OSPF failover on MikroTik CCR2116",
+          "assigneeName": "Bilal Ahmed",
+          "dueDate": "2026-12-24",
+          "done": true
+        },
+        {
+          "id": 2,
+          "title": "Cutover dark fiber secondary path",
+          "assigneeName": "Bilal Ahmed",
+          "dueDate": "2027-01-08",
+          "done": false
+        }
+      ]
+    }
+  ],
+  "whatsappLogs": [
+    {
+      "id": 3,
+      "branchId": 2,
+      "customerId": 2,
+      "direction": "outbound",
+      "phoneNumber": "+92 301 5510290",
+      "messageType": "invoice",
+      "content": "Payment confirmed for NGT-BGT-00001! Invoice NGT-BGT-INV-202612-0001 (PKR 3,910) paid via JAZZCASH (JC-BGT-614979). RADIUS active until 2027-01-27.",
+      "metaMessageId": "wamid.1797853356155",
+      "status": "delivered",
+      "createdAt": "2026-12-21T11:42:36.155Z"
+    },
+    {
+      "id": 1,
+      "branchId": 2,
+      "customerId": 2,
+      "direction": "outbound",
+      "phoneNumber": "+92 301 5510290",
+      "messageType": "invoice",
+      "content": "Dear Hamza Nawaz (NGT-BGT-00001), Invoice NGT-BGT-INV-202612-0001 for PKR 3,910 is due on 2026-12-25. Pay via JazzCash/EasyPaisa in your NexGen portal.",
+      "metaMessageId": "wamid.HBgMOTEzMDE1NTEwMjkwFQIAERgSQkZU",
+      "status": "read",
+      "createdAt": "2026-12-05T10:05:00Z"
+    },
+    {
+      "id": 2,
+      "branchId": 2,
+      "customerId": null,
+      "direction": "inbound",
+      "phoneNumber": "+92 300 7781234",
+      "messageType": "chat",
+      "content": "Assalam-o-Alaikum, do you have 50Mbps dedicated fiber near College Road Bhagtanwala?",
+      "metaMessageId": "wamid.HBgMOTEzMDA3NzgxMjM0FQIAEhggQktU",
+      "status": "delivered",
+      "createdAt": "2026-12-18T10:58:00Z"
+    }
+  ],
+  "emailLogs": [
+    {
+      "id": 2,
+      "branchId": 2,
+      "customerId": 2,
+      "toEmail": "hamza.nawaz@gmail.com",
+      "fromAddress": "bgt-desk@nexgentelecom.pk",
+      "subject": "Payment Confirmed — NGT-BGT-INV-202612-0001",
+      "template": "payment_confirmation",
+      "status": "sent",
+      "createdAt": "2026-12-21T11:42:36.155Z"
+    },
+    {
+      "id": 1,
+      "branchId": 3,
+      "customerId": 4,
+      "toEmail": "clinic.naveed@gmail.com",
+      "fromAddress": "slw-desk@nexgentelecom.pk",
+      "subject": "Payment Confirmed — NGT-SLW-INV-202612-0001",
+      "template": "payment_confirmation",
+      "status": "sent",
+      "createdAt": "2026-12-12T15:41:00Z"
+    }
+  ],
+  "radiusSessions": [
+    {
+      "id": 4,
+      "customerId": 7,
+      "branchId": 2,
+      "username": "bgt_ranaelectr_7",
+      "sessionStart": "2026-12-21T11:41:09.973Z",
+      "sessionEnd": null,
+      "bytesInGb": 0.4,
+      "bytesOutGb": 0.1,
+      "nasIp": "10.20.0.1",
+      "status": "active"
+    },
+    {
+      "id": 1,
+      "customerId": 1,
+      "branchId": 1,
+      "username": "ngt_alfatah_hq",
+      "sessionStart": "2026-12-20T04:12:00Z",
+      "sessionEnd": null,
+      "bytesInGb": 42.8,
+      "bytesOutGb": 19.4,
+      "nasIp": "10.10.0.1",
+      "status": "active"
+    },
+    {
+      "id": 2,
+      "customerId": 2,
+      "branchId": 2,
+      "username": "bgt_hamza_01",
+      "sessionStart": "2026-12-20T18:05:00Z",
+      "sessionEnd": null,
+      "bytesInGb": 14.2,
+      "bytesOutGb": 2.1,
+      "nasIp": "10.20.0.1",
+      "status": "active"
+    },
+    {
+      "id": 3,
+      "customerId": 4,
+      "branchId": 3,
+      "username": "slw_naveed_01",
+      "sessionStart": "2026-12-21T00:30:00Z",
+      "sessionEnd": null,
+      "bytesInGb": 8.6,
+      "bytesOutGb": 3.4,
+      "nasIp": "10.30.0.1",
+      "status": "active"
+    }
+  ],
+  "apiKeys": [
+    {
+      "id": 1,
+      "branchId": 2,
+      "name": "Bhagtanwala FreeRADIUS Bridge",
+      "keyPreview": "ngt_bgt_live_••••94a2",
+      "permissions": [
+        "radius.recharge",
+        "radius.suspend",
+        "radius.session"
+      ],
+      "isActive": true,
+      "lastUsedAt": "2026-12-21T02:15:00Z",
+      "createdAt": "2026-06-01T08:00:00Z"
+    },
+    {
+      "id": 2,
+      "branchId": null,
+      "name": "HQ Accounting & Mobile Sync",
+      "keyPreview": "ngt_global_••••31f8",
+      "permissions": [
+        "customers.read",
+        "invoices.read",
+        "reports.read"
+      ],
+      "isActive": true,
+      "lastUsedAt": "2026-12-20T22:00:00Z",
+      "createdAt": "2026-05-15T10:00:00Z"
+    }
+  ],
+  "auditLogs": [
+    {
+      "id": 4,
+      "branchId": 1,
+      "actorName": "Smoke Test Applicant",
+      "actorRole": "customer",
+      "action": "SUBMIT_NCR_REQUEST",
+      "entityType": "ncr_request",
+      "entityId": "NCR-2026-0001",
+      "details": "New Connection Request (Diamond 4 Mbps) submitted from Sargodha",
+      "createdAt": "2026-12-25T12:19:08.457Z"
+    },
+    {
+      "id": 3,
+      "branchId": 2,
+      "actorName": "Hamza Nawaz",
+      "actorRole": "customer",
+      "action": "INVOICE_PAID_RADIUS_RECHARGE",
+      "entityType": "invoice",
+      "entityId": "NGT-BGT-INV-202612-0001",
+      "details": "JAZZCASH tx JC-BGT-614979; RADIUS recharged to 2027-01-27",
+      "createdAt": "2026-12-21T11:42:36.155Z"
+    },
+    {
+      "id": 2,
+      "branchId": 2,
+      "actorName": "Usman Farooq",
+      "actorRole": "branch-manager",
+      "action": "CREATE_CUSTOMER",
+      "entityType": "customer",
+      "entityId": "NGT-BGT-00003",
+      "details": "Provisioned Rana Electronics BGT (PPPoE)",
+      "createdAt": "2026-12-21T11:41:09.973Z"
+    },
+    {
+      "id": 1,
+      "branchId": 3,
+      "actorName": "Kamran Akram",
+      "actorRole": "branch-manager",
+      "action": "INVOICE_PAID_RADIUS_RECHARGE",
+      "entityType": "invoice",
+      "entityId": "NGT-SLW-INV-202612-0001",
+      "details": "JazzCash callback verified (JC-BGT-9910482); RADIUS extended to 2027-01-10",
+      "createdAt": "2026-12-12T15:40:00Z"
+    }
+  ],
+  "radiusNasDevices": [
+    {
+      "id": 1,
+      "branchId": 1,
+      "name": "Sargodha HQ Core MikroTik",
+      "vendor": "mikrotik",
+      "model": "CCR2116-12G-4S+",
+      "nasIp": "10.10.0.1",
+      "authPort": 1812,
+      "acctPort": 1813,
+      "coaPort": 3799,
+      "rateLimitMode": "mikrotik_rate_limit",
+      "radiusSecretPreview": "••••hq01",
+      "secretConfigured": true,
+      "autoAuthEnabled": true,
+      "autoRechargeEnabled": true,
+      "disconnectOnSuspend": true,
+      "isActive": true,
+      "lastAuthSyncAt": "2026-12-21T04:10:00Z",
+      "lastCoaAt": "2026-12-21T02:20:00Z",
+      "createdAt": "2026-01-15T08:00:00Z"
+    },
+    {
+      "id": 2,
+      "branchId": 2,
+      "name": "Bhagtanwala Edge MikroTik",
+      "vendor": "mikrotik",
+      "model": "CCR1036-8G-2S+",
+      "nasIp": "10.20.0.1",
+      "authPort": 1812,
+      "acctPort": 1813,
+      "coaPort": 3799,
+      "rateLimitMode": "mikrotik_rate_limit",
+      "radiusSecretPreview": "••••bgt1",
+      "secretConfigured": true,
+      "autoAuthEnabled": true,
+      "autoRechargeEnabled": true,
+      "disconnectOnSuspend": true,
+      "isActive": true,
+      "lastAuthSyncAt": "2026-12-21T03:45:00Z",
+      "lastCoaAt": "2026-12-20T19:12:00Z",
+      "createdAt": "2026-03-10T09:00:00Z"
+    },
+    {
+      "id": 3,
+      "branchId": 3,
+      "name": "Silanwali Core Cisco ASR",
+      "vendor": "cisco",
+      "model": "ASR 1001-X",
+      "nasIp": "10.30.0.1",
+      "authPort": 1812,
+      "acctPort": 1813,
+      "coaPort": 1700,
+      "rateLimitMode": "cisco_avpair",
+      "radiusSecretPreview": "••••slw1",
+      "secretConfigured": true,
+      "autoAuthEnabled": true,
+      "autoRechargeEnabled": true,
+      "disconnectOnSuspend": true,
+      "isActive": true,
+      "lastAuthSyncAt": "2026-12-21T01:15:00Z",
+      "lastCoaAt": "2026-12-12T15:40:00Z",
+      "createdAt": "2026-04-02T10:00:00Z"
+    }
+  ],
+  "siteCms": {
+    "header": {
+      "companyName": "NexGen Telecommunication Pvt Ltd",
+      "tagline": "NexGen Telecommunication Pvt Ltd · Multi-City Regional Optical Network",
+      "statusBadgeText": "99.9% Core",
+      "customerPortalLabel": "Customer Portal",
+      "logoUrl": "/brand/nexgen-logo-horizontal.png",
+      "topNavItems": [
+        {
+          "slug": "home",
+          "label": "Home",
+          "enabled": true
+        },
+        {
+          "slug": "packages",
+          "label": "Packages",
+          "enabled": true
+        },
+        {
+          "slug": "coverage",
+          "label": "Coverage",
+          "enabled": true
+        },
+        {
+          "slug": "business",
+          "label": "Business",
+          "enabled": true
+        },
+        {
+          "slug": "services",
+          "label": "Services",
+          "enabled": true
+        },
+        {
+          "slug": "contact",
+          "label": "Contact",
+          "enabled": true
+        }
+      ]
+    },
+    "hero": {
+      "title": "Dedicated fiber broadband, enterprise DIA & custom software.",
+      "subtitle": "Regional optical fiber infrastructure across 10+ branches delivering symmetric FTTH broadband, dedicated DIA bandwidth, custom business software, and website development with local engineering support.",
+      "primaryCtaLabel": "Check Area Availability",
+      "secondaryCtaLabel": "Explore Packages",
+      "imageUrl": "/src/assets/images/hero_fiber_network_1797852924520.jpg"
+    },
+    "homeSections": {
+      "whoWeAre": {
+        "eyebrow": "Who We Are",
+        "cardTitle": "Optical precision and digital solutions across multiple cities.",
+        "cardDescription": "Operating an expanding multi-branch GPON and enterprise optical footprint with regional network hubs, local engineering teams, and an in-house software studio.",
+        "heading": "Independent Branches Governed by Unified Engineering Standards",
+        "body": "Unlike resellers operating over congested wireless links, NexGen builds and maintains dedicated ADSS optical backbones, district OLT PoPs, and dual-10G uplink rings. Each regional branch staffs its own splicing team and local billing desk so faults are resolved directly at your street enclosure—while our digital division builds custom business software and websites.",
+        "pillars": [
+          {
+            "title": "Multi-Branch Architecture",
+            "description": "Dedicated branch prefixing, local WhatsApp desks, and branch-owned inventory stocking GPON ONUs and enterprise routers across every city we serve."
+          },
+          {
+            "title": "Instant RADIUS & Digital Billing",
+            "description": "Every payment via digital wallets or bank IBFT synchronizes live with Cisco ASR & MikroTik CCR routers via CoA in under 30 seconds."
+          }
+        ],
+        "ctaLabel": "Read Our Company Profile"
+      },
+      "counters": {
+        "branchCountLabel": "Regional Operating Branches",
+        "premisesCountLabel": "Fiber-Ready Premises",
+        "customStats": [
+          {
+            "value": "< 30s",
+            "label": "RADIUS Auto-Recharge Activation",
+            "accent": "gold"
+          },
+          {
+            "value": "24/7",
+            "label": "Local NOC & WhatsApp Support",
+            "accent": "light"
+          }
+        ]
+      },
+      "whatWeAreDoing": {
+        "eyebrow": "What We Are Doing",
+        "heading": "Fiber Connectivity, Enterprise DIA & Custom Software",
+        "subheading": "From ADSS optical rollouts and dedicated bandwidth circuits to custom business software and responsive website development.",
+        "pillars": [
+          {
+            "iconKey": "network",
+            "title": "FTTH Optical Rollouts",
+            "description": "High-density 24-core ADSS backbone strings and OTDR-certified FAT splitters extending deep into residential blocks and growing communities."
+          },
+          {
+            "iconKey": "server",
+            "title": "Enterprise Core & DIA",
+            "description": "Dedicated 1:1 DIA bandwidth, dual-homed BGP uplinks, static IPv4 blocks, and PTR reverse DNS. Inquiries: info@nexgentele.com."
+          },
+          {
+            "iconKey": "cpu",
+            "title": "Automated RADIUS Control",
+            "description": "Direct MikroTik RouterOS & Cisco ASR AAA synchronization handles speed boosts, expiry cuts, and instant recharge callbacks."
+          },
+          {
+            "iconKey": "code",
+            "title": "Custom Software & Websites",
+            "description": "Tailored ERP, billing, inventory, clinic/school management software, and fast corporate websites built for modern businesses."
+          }
+        ]
+      },
+      "ourProducts": {
+        "eyebrow": "Our Products",
+        "heading": "Connectivity, Enterprise & Digital Solutions Portfolio",
+        "ctaLabel": "View Services Catalogue",
+        "cards": [
+          {
+            "iconKey": "wifi",
+            "title": "NexGen Domestic Fiber",
+            "description": "Diamond 4 Mbps to 20 Mbps symmetric residential GPON broadband starting from PKR 1,300/month with unlimited data.",
+            "linkSlug": "packages",
+            "linkLabel": "View Domestic Plans",
+            "darkTheme": false
+          },
+          {
+            "iconKey": "globe",
+            "title": "NexGen Business & DIA",
+            "description": "True 10 Mbps to 100 Mbps commercial tiers plus custom Dedicated Internet Access (DIA) bandwidth via info@nexgentele.com.",
+            "linkSlug": "business",
+            "linkLabel": "Explore Business & DIA",
+            "darkTheme": true
+          },
+          {
+            "iconKey": "code",
+            "title": "Custom Software & Websites",
+            "description": "Bespoke business software, web applications, e-commerce platforms, and responsive company websites engineered to order.",
+            "linkSlug": "services",
+            "linkLabel": "Explore Software Services",
+            "darkTheme": false
+          },
+          {
+            "iconKey": "shield",
+            "title": "Managed CPE & Portals",
+            "description": "Carrier-tested GPON terminals, MikroTik enterprise routers, subscriber billing portals, and instant digital recharge.",
+            "linkSlug": "hardware",
+            "linkLabel": "View Hardware Schedule",
+            "darkTheme": false
+          }
+        ]
+      },
+      "availabilityChecker": {
+        "eyebrow": "Optical Coverage Verification",
+        "title": "Select city to check your area",
+        "subtitle": "Step 1: Choose your city to unlock active optical fiber sectors, live capacity, and expansion timelines.",
+        "mapHeading": "Interactive Multi-City Fiber Coverage Map"
+      }
+    },
+    "subpages": {
+      "coverage": {
+        "eyebrow": "Optical Footprint & Rollout",
+        "title": "Coverage Areas Across Regional Branches",
+        "description": "Select your city first to inspect live GPON sectors, serviced housing blocks, and scheduled ADSS fiber expansion."
+      },
+      "packages": {
+        "eyebrow": "FTTH Tariff Directory",
+        "title": "Internet Packages & Fiber Plans",
+        "description": "Official NexGen Domestic (Diamond Series) and NexGen Business (True Series) broadband packages synced with real-time MikroTik and Cisco RADIUS policies.",
+        "domesticHeading": "NexGen Domestic",
+        "domesticSubtitle": "Diamond Series — Reliable unlimited home fiber broadband plans.",
+        "businessHeading": "NexGen Business",
+        "businessSubtitle": "True Series — High-priority optical bandwidth built for offices and enterprises.",
+        "domesticOtcNote": "* OTC (One-Time Installation & Hardware Charges) will be charged accordingly.",
+        "businessOtcNote": "* OTC (One-Time Installation, Router & Deployment Charges) will be charged accordingly.",
+        "cardCtaLabel": "Request Connection",
+        "priceUnitLabel": "PKR / month",
+        "diaTitle": "Dedicated Bandwidth (DIA) Available",
+        "diaDescription": "Need 1:1 uncontended Dedicated Internet Access (DIA), custom CIR capacity, BGP peering, or static IPv4 blocks for your enterprise, campus, or ISP?",
+        "diaContactEmail": "info@nexgentele.com",
+        "diaButtonLabel": "Contact for DIA Quote"
+      },
+      "register": {
+        "eyebrow": "My NexGen · Sign Up",
+        "title": "New Connection Request Form",
+        "description": "Submit your personal details, preferred package, and CNIC verification online for fast branch approval and installation.",
+        "enableExternalEmbed": false,
+        "externalEmbedUrl": "https://ncr.nexgentele.com",
+        "embedTitle": "Official New Connection Request (NCR) Form",
+        "embedDescription": "Complete the form from ncr.nexgentele.com directly below. If your browser blocks embedded forms, use the button to open it in a new tab.",
+        "embedHeightPx": 760,
+        "showLocalRegistrationForm": true,
+        "localFormHeading": "Direct Branch Portal Pre-Registration (Backup Intake)"
+      },
+      "about": {
+        "eyebrow": "Explore · Who We Are",
+        "title": "About NexGen Telecommunication Pvt Ltd",
+        "description": "Building carrier-grade regional optical fiber networks, dedicated DIA backbones, and custom business software across multiple cities and towns.",
+        "storyHeading": "Engineering-Led Connectivity & Digital Transformation",
+        "storyParagraphs": [
+          "NexGen Telecommunication was founded to replace fragile aerial copper and congested wireless relays with end-to-end GPON and active Ethernet optical distribution. Every branch operates as a self-contained operational unit with its own OLT racks, redundant 10G backhaul, MikroTik/Cisco BRAS routers, and full-time field splicing specialists.",
+          "Across our growing multi-city branch footprint, our centralized billing and FreeRADIUS CoA engine ensures zero manual delays—when a subscriber pays via digital wallet or IBFT, line speed and expiry update automatically in under 30 seconds.",
+          "Beyond connectivity, our software engineering division delivers custom business management software, automated portals, and high-converting websites tailored for regional enterprises."
+        ],
+        "highlights": [
+          {
+            "title": "Multi-Branch Resilience",
+            "text": "Dual-homed BGP uplinks and protected SFP+ ring topologies connect every regional branch node."
+          },
+          {
+            "title": "Transparent Operations",
+            "text": "Unified tax-compliant invoicing, WhatsApp notices, and branch-level hardware warranty."
+          },
+          {
+            "title": "Custom Software & Web Engineering",
+            "text": "Full-stack business automation tools, ERPs, APIs, and responsive corporate websites delivered end-to-end."
+          }
+        ]
+      },
+      "business": {
+        "eyebrow": "Explore · Enterprise Solutions",
+        "title": "NexGen Business, DIA & Custom Software",
+        "description": "Carrier-grade optical access, 1:1 Dedicated Internet Access (DIA) bandwidth, custom enterprise software, and website development.",
+        "ctaTitle": "Need Dedicated DIA Bandwidth or Custom Software?",
+        "ctaSubtitle": "Email our enterprise engineering desk at info@nexgentele.com for DIA bandwidth quotes, SLA circuits, or custom software and website proposals.",
+        "ctaButtonLabel": "Request Feasibility Survey",
+        "items": [
+          {
+            "title": "Dedicated Internet Access (DIA)",
+            "spec": "1:1 Contention · info@nexgentele.com",
+            "desc": "Symmetric dedicated optical circuits tailored for hospitals, diagnostic labs, banks, campuses, and corporate offices with 99.9% SLA."
+          },
+          {
+            "title": "True Series Business Broadband",
+            "spec": "True 10 Mbps – True 100 Mbps",
+            "desc": "High-priority fiber plans from PKR 2,800 to PKR 12,000/month with unlimited data and responsive branch technical support."
+          },
+          {
+            "title": "Custom Business Software Development",
+            "spec": "ERP · Billing · Automation",
+            "desc": "Bespoke desktop and cloud software for retail, healthcare, education, ISPs, and distribution businesses with role-based access and reporting."
+          },
+          {
+            "title": "Website & Web App Development",
+            "spec": "Responsive · SEO-Ready",
+            "desc": "Modern corporate websites, customer self-service portals, booking platforms, and e-commerce stores designed for speed and conversion."
+          },
+          {
+            "title": "Static IPv4 & Reverse DNS (PTR)",
+            "spec": "/30 & /29 Routed Subnets",
+            "desc": "Clean public IPv4 blocks for ERP servers, PACS medical imaging, remote VPN concentrators, and mail relays."
+          },
+          {
+            "title": "Branch-to-HQ Layer 2 MPLS / VLAN",
+            "spec": "Private Point-to-Multipoint",
+            "desc": "Connect regional retail branches and warehouses directly to your central head office over isolated optical tunnels."
+          }
+        ]
+      },
+      "services": {
+        "eyebrow": "Explore · Services Catalogue",
+        "title": "Telecommunication & Digital Services Catalogue",
+        "description": "Optical fiber broadband, Dedicated Bandwidth (DIA), custom business software, website development, and managed network infrastructure.",
+        "ctaTitle": "Ready to launch your network or custom software project?",
+        "ctaSubtitle": "Contact our engineering desk at info@nexgentele.com or register a new connection request online.",
+        "ctaButtonLabel": "Schedule Technical Survey",
+        "items": [
+          {
+            "title": "NexGen Domestic & Business Fiber",
+            "spec": "Diamond 4–20M · True 10–100M",
+            "desc": "Low-latency GPON home and commercial broadband with dual-band ONT hardware and unlimited monthly data."
+          },
+          {
+            "title": "Dedicated Bandwidth (DIA)",
+            "spec": "Contact info@nexgentele.com",
+            "desc": "Guaranteed CIR uncontended optical throughput with BGP routing, static IPv4 allocation, and priority SLA restoration."
+          },
+          {
+            "title": "Custom Software Development",
+            "spec": "Tailored Business Systems",
+            "desc": "End-to-end engineering for billing systems, CRMs, inventory managers, HR portals, and custom API integrations."
+          },
+          {
+            "title": "Website & Portal Development",
+            "spec": "Modern Web Engineering",
+            "desc": "Fast, mobile-first business websites, online forms, payment gateway integrations, and CMS-powered web platforms."
+          },
+          {
+            "title": "Managed Cloud & CCTV Backhaul",
+            "spec": "NVR & Branch Aggregation",
+            "desc": "Dedicated upstream profiles tuned for continuous HD surveillance feeds and cloud backup replication."
+          },
+          {
+            "title": "RADIUS Auto-Recharge Billing",
+            "spec": "< 30s CoA Provisioning",
+            "desc": "Automated PPPoE/Hotspot authorization linked directly with digital wallets and IBFT confirmation."
+          }
+        ]
+      },
+      "offers": {
+        "eyebrow": "Explore · Promotions",
+        "title": "Current Fiber Offers & Business Rebates",
+        "description": "Seasonal branch incentives, waived setup programs, and bundled software + connectivity discounts across our regional network.",
+        "items": [
+          {
+            "title": "Zero Installation Fee on Enterprise & DIA",
+            "badge": "Business Offer",
+            "details": "Standard installation fee waived for qualifying corporate, clinic, and school dedicated fiber activations. Contact info@nexgentele.com."
+          },
+          {
+            "title": "Instant Wallet Auto-Extension Bonus",
+            "badge": "Digital Billing",
+            "details": "Pay any monthly invoice 3 days before due date via Customer Portal to maintain continuous zero-interruption RADIUS uptime."
+          },
+          {
+            "title": "Website & Custom Software Bundle",
+            "badge": "Digital Solutions",
+            "details": "Business True & DIA subscribers qualify for priority onboarding and bundled pricing on custom business software and websites."
+          }
+        ]
+      },
+      "blog": {
+        "eyebrow": "Explore · Engineering Journal",
+        "title": "NexGen Fiber & Technology Blog",
+        "description": "Field deployment updates, network engineering notes, software case studies, and multi-city expansion milestones.",
+        "posts": [
+          {
+            "date": "December 2026",
+            "tag": "Network Rollout",
+            "title": "Scaling 24-Core ADSS Optical Distribution Across New District Sectors",
+            "summary": "How our regional engineering units deploy outdoor FAT enclosures and OTDR-certified splitters to light up new residential and commercial corridors."
+          },
+          {
+            "date": "December 2026",
+            "tag": "Core Infrastructure",
+            "title": "Zero-Touch Auto-Recharge with MikroTik CCR & Cisco ASR CoA",
+            "summary": "Inside our sub-30-second payment reconciliation pipeline linking digital wallet callbacks directly to FreeRADIUS CoA."
+          },
+          {
+            "date": "November 2026",
+            "tag": "Software Engineering",
+            "title": "Building Custom ERP & Website Platforms for Growing Regional Businesses",
+            "summary": "How our software team helps clinics, distributors, and retail chains streamline invoicing, inventory, and online customer requests."
+          }
+        ]
+      },
+      "careers": {
+        "eyebrow": "Work With Us",
+        "title": "Careers at NexGen Telecommunication",
+        "description": "Join our network engineers, field splicing specialists, software developers, and regional branch teams.",
+        "roles": [
+          {
+            "title": "Optical Fiber Fusion Splicer & Lineman",
+            "location": "Regional Branch Field Ops",
+            "type": "Full-Time · Field Ops",
+            "details": "Operate OTDR and fusion splicers, terminate FAT/ODF enclosures, and install GPON drop cables."
+          },
+          {
+            "title": "NOC & MikroTik / FreeRADIUS Engineer",
+            "location": "Central Head Office",
+            "type": "Full-Time · Core Engineering",
+            "details": "Manage CCR PPPoE concentrators, Cisco ASR CoA policies, and proactive optical attenuation monitoring."
+          },
+          {
+            "title": "Full-Stack Software & Web Developer",
+            "location": "Head Office / Hybrid",
+            "type": "Full-Time · Digital Division",
+            "details": "Build custom business software, REST APIs, billing automation tools, and responsive client websites."
+          }
+        ]
+      },
+      "contact": {
+        "eyebrow": "Support & Regional Desks",
+        "title": "Branch Offices & Direct Support",
+        "description": "Every NexGen branch maintains a walk-in billing desk, WhatsApp Business line, and dedicated local splicing crew. For DIA & software inquiries, email info@nexgentele.com.",
+        "nocTitle": "24/7 Core NOC, DIA & Software Desk",
+        "nocDescription": "Subscribers can open optical health tickets or chat live with engineers from the Customer Portal. For Dedicated Bandwidth (DIA), custom software, or website development contact info@nexgentele.com.",
+        "fieldImageUrl": "/src/assets/images/fiber_field_ops_1797852925389.jpg"
+      },
+      "manuals": {
+        "eyebrow": "Support · Technical Documentation",
+        "title": "ONT & Router Manuals",
+        "description": "Practical hardware installation guides, optical LED diagnostics, and Wi-Fi placement recommendations.",
+        "guides": [
+          {
+            "title": "ZTE F660 Dual-Band GPON ONT Quick Setup",
+            "steps": [
+              "Verify the green PON indicator stays solid (blinking green indicates optical sync; red LOS indicates fiber patch cord looseness).",
+              "Avoid sharp bends tighter than 3 cm on the yellow/blue SC-APC optical patch cord.",
+              "Connect to the 5 GHz SSID printed on the underside label for maximum throughput."
+            ]
+          },
+          {
+            "title": "MikroTik hAP ac2 Enterprise Router Guidelines",
+            "steps": [
+              "Port Ether1 is reserved for WAN / ONT bridge uplink; Ports Ether2–Ether5 serve local wired LAN switches.",
+              "Keep router firmware updated via your Customer Portal support ticket before changing bridge VLAN settings."
+            ]
+          }
+        ]
+      },
+      "hardware": {
+        "eyebrow": "Support · Transparent Schedule",
+        "title": "Hardware & Installation Charges",
+        "description": "Standardized CPE equipment, drop-cable allowances, and optical terminal pricing across all NexGen branches.",
+        "rows": [
+          {
+            "item": "GPON Dual-Band ONU (ZTE F660 / Equiv.)",
+            "price": "PKR 4,800",
+            "notes": "1-Year Branch Replacement Warranty"
+          },
+          {
+            "item": "Standard Home Fiber Setup & Splicing",
+            "price": "PKR 2,000 – 2,500",
+            "notes": "Includes up to 150m drop fiber & SC-APC termination"
+          },
+          {
+            "item": "Enterprise & DIA Setup",
+            "price": "Custom / Waived",
+            "notes": "Contact info@nexgentele.com for site survey quote"
+          },
+          {
+            "item": "MikroTik hAP ac2 Enterprise CPE Router",
+            "price": "PKR 14,500",
+            "notes": "Optional commercial dual-band routing"
+          },
+          {
+            "item": "Extra 2-Core FTTH Drop Fiber (Beyond 150m)",
+            "price": "PKR 35 / meter",
+            "notes": "Metered only where pole distance exceeds 150m"
+          }
+        ]
+      },
+      "payments": {
+        "eyebrow": "Support · Instant Auto-Recharge",
+        "title": "Payment Options & Billing Channels",
+        "description": "Settle monthly fiber invoices anytime with automated RADIUS line renewal and instant digital receipts.",
+        "methods": [
+          {
+            "title": "JazzCash Mobile Wallet & Till",
+            "desc": "Pay directly inside the Customer Portal or enter your NexGen Invoice Number via JazzCash app for automatic RADIUS extension."
+          },
+          {
+            "title": "EasyPaisa Digital Billing",
+            "desc": "Instant merchant verification triggers FreeRADIUS CoA recharge in under 30 seconds with WhatsApp receipt confirmation."
+          },
+          {
+            "title": "Bank IBFT & Local Branch Cash Desk",
+            "desc": "Transfer to your regional branch IBAN listed on every monthly PDF invoice or visit any NexGen branch walk-in desk."
+          }
+        ]
+      },
+      "faqs": {
+        "eyebrow": "Support · Knowledge Base",
+        "title": "Frequently Asked Questions",
+        "description": "Clear answers on fiber installation timelines, DIA bandwidth, custom software, billing, and CPE hardware.",
+        "items": [
+          {
+            "q": "How fast is my connection restored after paying an overdue invoice?",
+            "a": "Payments verified through the Customer Portal (JazzCash or EasyPaisa) trigger automated MikroTik/Cisco RADIUS CoA provisioning within 30 seconds."
+          },
+          {
+            "q": "How long does a new FTTH installation take once my area is live?",
+            "a": "In active optical sectors served by any regional NexGen branch, drop splicing and ONU activation typically complete within 24–48 hours of branch approval."
+          },
+          {
+            "q": "How do I request Dedicated Bandwidth (DIA)?",
+            "a": "For Dedicated Internet Access (DIA) bandwidth quotes, SLA guarantees, or BGP peering, email info@nexgentele.com with your location and required capacity."
+          },
+          {
+            "q": "Do you build custom software and business websites?",
+            "a": "Yes. NexGen builds bespoke business management software, billing systems, web applications, and responsive corporate websites. Contact info@nexgentele.com to discuss your project."
+          },
+          {
+            "q": "Do you provide static IPv4 addresses for CCTV or medical labs?",
+            "a": "Yes, routed static IPv4 addresses and custom PTR DNS entries are available on Business & DIA packages."
+          }
+        ]
+      },
+      "security": {
+        "eyebrow": "Support · Trust & Assurance",
+        "title": "Network Security Advisory",
+        "description": "Infrastructure hardening practices, subscriber isolation, and responsible vulnerability disclosure.",
+        "heading": "Subscriber & Core Infrastructure Safeguards",
+        "paragraphs": [
+          "NexGen enforces L2 client port isolation on all GPON OLTs, encrypted RADIUS CoA secrets per branch NAS router, and role-segmented staff access logs.",
+          "Customers are encouraged to change default Wi-Fi passphrases immediately after ONT installation and never share portal passwords over unverified channels."
+        ]
+      },
+      "privacy": {
+        "eyebrow": "Legal · Data Protection",
+        "title": "Privacy Policy",
+        "description": "How NexGen Telecommunication collects, protects, and retains subscriber KYC and billing records.",
+        "heading": "Subscriber Information & Regulatory Compliance",
+        "paragraphs": [
+          "Subscriber identification details (full name, CNIC, installation address, and mobile number) are collected solely for lawful telecom service provisioning, Pakistan Telecommunication Authority (PTA) compliance, monthly tax invoicing, and automated RADIUS session accounting.",
+          "Payment gateway tokens and portal passwords are stored using salted cryptographic hashes and never sold or shared with third-party advertising brokers."
+        ]
+      },
+      "terms": {
+        "eyebrow": "Legal · Service Agreement",
+        "title": "Terms & Conditions",
+        "description": "Standard subscription, installation, billing, acceptable use, and service termination terms for NexGen Telecommunication services.",
+        "heading": "Subscriber Service Terms & Conditions",
+        "paragraphs": [
+          "1. Service Agreement: By submitting a New Connection Request or activating service, you agree to subscribe to NexGen Telecommunication internet services subject to optical coverage verification and branch feasibility approval.",
+          "2. Installation & OTC: One-Time Charges (OTC), hardware fees, and extra drop-cable charges beyond standard allowance apply according to premises location and selected tier.",
+          "3. Payment Terms: All monthly subscription and applicable taxes are payable in advance. Late payments may result in automated RADIUS suspension or reconnection charges.",
+          "4. Service Quality & Maintenance: NexGen strives to maintain stable speeds, low latency, and prompt local support. Planned maintenance or upstream fiber cuts may temporarily affect availability.",
+          "5. Data Privacy & Regulatory Compliance: Your personal information, CNIC copies, and contact details are securely stored for PTA compliance, billing, and installation verification only.",
+          "6. Termination & Equipment: Either party may terminate the service with prior written notice after clearing any outstanding balance and returning company-owned CPE equipment where applicable."
+        ]
+      },
+      "hse": {
+        "eyebrow": "Legal · Occupational Safety",
+        "title": "Health, Safety & Environment (HSE) Policy",
+        "description": "Mandatory safety standards governing aerial ADSS stringing, ladder/pole operations, and optical laser termination.",
+        "heading": "Field Crew & Optical Safety Standards",
+        "bullets": [
+          "All field splicing units enforce insulated PPE, safety harnesses for elevated pole clamping, and minimum clearance from 11kV distribution lines.",
+          "Optical glass fiber offcuts from fusion splicing are collected in sealed sharps containers—never left inside residential premises.",
+          "All backup LiFePO4 battery banks at district OLT nodes undergo quarterly thermal and isolation inspections."
+        ],
+        "auditNote": "Audited regularly across all active NexGen Telecommunication regional branches and field units."
+      }
+    },
+    "footer": {
+      "bio": "NexGen Telecommunication Pvt Ltd is a multi-city optical fiber internet and digital solutions provider—delivering Diamond domestic broadband, True business fiber, Dedicated DIA bandwidth (info@nexgentele.com), custom software, and website development.",
+      "logoUrl": "/brand/nexgen-logo-horizontal.png",
+      "copyrightText": "© 2026 NexGen Telecommunication Pvt Ltd. All rights reserved.",
+      "bottomRightText": "",
+      "connectTitle": "Connect",
+      "columns": [
+        {
+          "id": "explore",
+          "title": "Explore",
+          "links": [
+            {
+              "id": "about",
+              "label": "About",
+              "targetType": "page",
+              "targetValue": "about",
+              "enabled": true
+            },
+            {
+              "id": "blog",
+              "label": "Blog",
+              "targetType": "page",
+              "targetValue": "blog",
+              "enabled": true
+            },
+            {
+              "id": "business",
+              "label": "Business & DIA",
+              "targetType": "page",
+              "targetValue": "business",
+              "enabled": true
+            },
+            {
+              "id": "offers",
+              "label": "Offers",
+              "targetType": "page",
+              "targetValue": "offers",
+              "enabled": true
+            },
+            {
+              "id": "coverage",
+              "label": "Coverage Areas",
+              "targetType": "page",
+              "targetValue": "coverage",
+              "enabled": true
+            },
+            {
+              "id": "packages",
+              "label": "Internet Packages",
+              "targetType": "page",
+              "targetValue": "packages",
+              "enabled": true
+            },
+            {
+              "id": "services",
+              "label": "Services & Software",
+              "targetType": "page",
+              "targetValue": "services",
+              "enabled": true
+            }
+          ]
+        },
+        {
+          "id": "work_with_us",
+          "title": "Work with us",
+          "links": [
+            {
+              "id": "careers",
+              "label": "Careers",
+              "targetType": "page",
+              "targetValue": "careers",
+              "enabled": true
+            }
+          ]
+        },
+        {
+          "id": "support",
+          "title": "Support",
+          "links": [
+            {
+              "id": "contact",
+              "label": "Contact",
+              "targetType": "page",
+              "targetValue": "contact",
+              "enabled": true
+            },
+            {
+              "id": "manuals",
+              "label": "Manuals",
+              "targetType": "page",
+              "targetValue": "manuals",
+              "enabled": true
+            },
+            {
+              "id": "hardware",
+              "label": "Hardware Charges",
+              "targetType": "page",
+              "targetValue": "hardware",
+              "enabled": true
+            },
+            {
+              "id": "payments",
+              "label": "Payment Options",
+              "targetType": "page",
+              "targetValue": "payments",
+              "enabled": true
+            },
+            {
+              "id": "faqs",
+              "label": "FAQs",
+              "targetType": "page",
+              "targetValue": "faqs",
+              "enabled": true
+            },
+            {
+              "id": "security",
+              "label": "Security Advisory",
+              "targetType": "page",
+              "targetValue": "security",
+              "enabled": true
+            }
+          ]
+        },
+        {
+          "id": "my_nexgen",
+          "title": "My NexGen",
+          "links": [
+            {
+              "id": "register",
+              "label": "New Connection",
+              "targetType": "page",
+              "targetValue": "register",
+              "enabled": true
+            },
+            {
+              "id": "portal",
+              "label": "Log in",
+              "targetType": "portal",
+              "targetValue": "/portal",
+              "enabled": true
+            }
+          ]
+        },
+        {
+          "id": "legal",
+          "title": "Legal",
+          "links": [
+            {
+              "id": "privacy",
+              "label": "Privacy Policy",
+              "targetType": "page",
+              "targetValue": "privacy",
+              "enabled": true
+            },
+            {
+              "id": "terms",
+              "label": "Terms & Conditions",
+              "targetType": "page",
+              "targetValue": "terms",
+              "enabled": true
+            },
+            {
+              "id": "hse",
+              "label": "HSE Policy",
+              "targetType": "page",
+              "targetValue": "hse",
+              "enabled": true
+            }
+          ]
+        }
+      ],
+      "socialLinks": [
+        {
+          "id": "x",
+          "label": "NexGen on X",
+          "badgeText": "X",
+          "url": "https://x.com",
+          "enabled": true
+        },
+        {
+          "id": "linkedin",
+          "label": "NexGen on LinkedIn",
+          "badgeText": "in",
+          "url": "https://linkedin.com",
+          "enabled": true
+        },
+        {
+          "id": "facebook",
+          "label": "NexGen on Facebook",
+          "badgeText": "f",
+          "url": "https://facebook.com",
+          "enabled": true
+        },
+        {
+          "id": "instagram",
+          "label": "NexGen on Instagram",
+          "badgeText": "ig",
+          "url": "https://instagram.com",
+          "enabled": true
+        },
+        {
+          "id": "threads",
+          "label": "NexGen on Threads",
+          "badgeText": "@",
+          "url": "https://threads.net",
+          "enabled": true
+        },
+        {
+          "id": "whatsapp",
+          "label": "NexGen WhatsApp Support",
+          "badgeText": "WA",
+          "url": "",
+          "enabled": true
+        },
+        {
+          "id": "youtube",
+          "label": "NexGen on YouTube",
+          "badgeText": "YT",
+          "url": "https://youtube.com",
+          "enabled": true
+        }
+      ]
+    },
+    "meta": {
+      "version": "1.0.0",
+      "lastReleaseNote": "Initial multi-branch CMS baseline configuration.",
+      "updatedAt": "1970-01-01T00:00:00.000Z",
+      "updatedBy": "System Default"
+    },
+    "customModules": [],
+    "monetization": {
+      "enabled": true,
+      "clientId": "ca-pub-4669817102911822",
+      "autoAdsEnabled": true,
+      "showManualSlots": true,
+      "homeSlotId": "",
+      "packagesSlotId": "",
+      "subpageSlotId": "",
+      "adsTxtContent": "google.com, pub-4669817102911822, DIRECT, f08c47fec0942fa0"
+    }
+  },
+  "ncrRequests": [],
+  "cmsRevisions": [
+    {
+      "id": 1,
+      "version": "1.0.0",
+      "releaseNote": "Initial multi-branch CMS baseline snapshot.",
+      "changedSections": [
+        "Initial Baseline"
+      ],
+      "moduleCount": 0,
+      "authorName": "System",
+      "authorRole": "super-admin",
+      "createdAt": "2026-12-25T12:48:29.507Z",
+      "snapshot": {
+        "header": {
+          "companyName": "NexGen Telecommunication Pvt Ltd",
+          "tagline": "NexGen Telecommunication Pvt Ltd · Multi-City Regional Optical Network",
+          "statusBadgeText": "99.9% Core",
+          "customerPortalLabel": "Customer Portal",
+          "logoUrl": "/brand/nexgen-logo-horizontal.png",
+          "topNavItems": [
+            {
+              "slug": "home",
+              "label": "Home",
+              "enabled": true
+            },
+            {
+              "slug": "packages",
+              "label": "Packages",
+              "enabled": true
+            },
+            {
+              "slug": "coverage",
+              "label": "Coverage",
+              "enabled": true
+            },
+            {
+              "slug": "business",
+              "label": "Business",
+              "enabled": true
+            },
+            {
+              "slug": "services",
+              "label": "Services",
+              "enabled": true
+            },
+            {
+              "slug": "contact",
+              "label": "Contact",
+              "enabled": true
+            }
+          ]
+        },
+        "hero": {
+          "title": "Dedicated fiber broadband, enterprise DIA & custom software.",
+          "subtitle": "Regional optical fiber infrastructure across 10+ branches delivering symmetric FTTH broadband, dedicated DIA bandwidth, custom business software, and website development with local engineering support.",
+          "primaryCtaLabel": "Check Area Availability",
+          "secondaryCtaLabel": "Explore Packages",
+          "imageUrl": "/src/assets/images/hero_fiber_network_1797852924520.jpg"
+        },
+        "homeSections": {
+          "whoWeAre": {
+            "eyebrow": "Who We Are",
+            "cardTitle": "Optical precision and digital solutions across multiple cities.",
+            "cardDescription": "Operating an expanding multi-branch GPON and enterprise optical footprint with regional network hubs, local engineering teams, and an in-house software studio.",
+            "heading": "Independent Branches Governed by Unified Engineering Standards",
+            "body": "Unlike resellers operating over congested wireless links, NexGen builds and maintains dedicated ADSS optical backbones, district OLT PoPs, and dual-10G uplink rings. Each regional branch staffs its own splicing team and local billing desk so faults are resolved directly at your street enclosure—while our digital division builds custom business software and websites.",
+            "pillars": [
+              {
+                "title": "Multi-Branch Architecture",
+                "description": "Dedicated branch prefixing, local WhatsApp desks, and branch-owned inventory stocking GPON ONUs and enterprise routers across every city we serve."
+              },
+              {
+                "title": "Instant RADIUS & Digital Billing",
+                "description": "Every payment via digital wallets or bank IBFT synchronizes live with Cisco ASR & MikroTik CCR routers via CoA in under 30 seconds."
+              }
+            ],
+            "ctaLabel": "Read Our Company Profile"
+          },
+          "counters": {
+            "branchCountLabel": "Regional Operating Branches",
+            "premisesCountLabel": "Fiber-Ready Premises",
+            "customStats": [
+              {
+                "value": "< 30s",
+                "label": "RADIUS Auto-Recharge Activation",
+                "accent": "gold"
+              },
+              {
+                "value": "24/7",
+                "label": "Local NOC & WhatsApp Support",
+                "accent": "light"
+              }
+            ]
+          },
+          "whatWeAreDoing": {
+            "eyebrow": "What We Are Doing",
+            "heading": "Fiber Connectivity, Enterprise DIA & Custom Software",
+            "subheading": "From ADSS optical rollouts and dedicated bandwidth circuits to custom business software and responsive website development.",
+            "pillars": [
+              {
+                "iconKey": "network",
+                "title": "FTTH Optical Rollouts",
+                "description": "High-density 24-core ADSS backbone strings and OTDR-certified FAT splitters extending deep into residential blocks and growing communities."
+              },
+              {
+                "iconKey": "server",
+                "title": "Enterprise Core & DIA",
+                "description": "Dedicated 1:1 DIA bandwidth, dual-homed BGP uplinks, static IPv4 blocks, and PTR reverse DNS. Inquiries: info@nexgentele.com."
+              },
+              {
+                "iconKey": "cpu",
+                "title": "Automated RADIUS Control",
+                "description": "Direct MikroTik RouterOS & Cisco ASR AAA synchronization handles speed boosts, expiry cuts, and instant recharge callbacks."
+              },
+              {
+                "iconKey": "code",
+                "title": "Custom Software & Websites",
+                "description": "Tailored ERP, billing, inventory, clinic/school management software, and fast corporate websites built for modern businesses."
+              }
+            ]
+          },
+          "ourProducts": {
+            "eyebrow": "Our Products",
+            "heading": "Connectivity, Enterprise & Digital Solutions Portfolio",
+            "ctaLabel": "View Services Catalogue",
+            "cards": [
+              {
+                "iconKey": "wifi",
+                "title": "NexGen Domestic Fiber",
+                "description": "Diamond 4 Mbps to 20 Mbps symmetric residential GPON broadband starting from PKR 1,300/month with unlimited data.",
+                "linkSlug": "packages",
+                "linkLabel": "View Domestic Plans",
+                "darkTheme": false
+              },
+              {
+                "iconKey": "globe",
+                "title": "NexGen Business & DIA",
+                "description": "True 10 Mbps to 100 Mbps commercial tiers plus custom Dedicated Internet Access (DIA) bandwidth via info@nexgentele.com.",
+                "linkSlug": "business",
+                "linkLabel": "Explore Business & DIA",
+                "darkTheme": true
+              },
+              {
+                "iconKey": "code",
+                "title": "Custom Software & Websites",
+                "description": "Bespoke business software, web applications, e-commerce platforms, and responsive company websites engineered to order.",
+                "linkSlug": "services",
+                "linkLabel": "Explore Software Services",
+                "darkTheme": false
+              },
+              {
+                "iconKey": "shield",
+                "title": "Managed CPE & Portals",
+                "description": "Carrier-tested GPON terminals, MikroTik enterprise routers, subscriber billing portals, and instant digital recharge.",
+                "linkSlug": "hardware",
+                "linkLabel": "View Hardware Schedule",
+                "darkTheme": false
+              }
+            ]
+          },
+          "availabilityChecker": {
+            "eyebrow": "Optical Coverage Verification",
+            "title": "Select city to check your area",
+            "subtitle": "Step 1: Choose your city to unlock active optical fiber sectors, live capacity, and expansion timelines.",
+            "mapHeading": "Interactive Multi-City Fiber Coverage Map"
+          }
+        },
+        "subpages": {
+          "coverage": {
+            "eyebrow": "Optical Footprint & Rollout",
+            "title": "Coverage Areas Across Regional Branches",
+            "description": "Select your city first to inspect live GPON sectors, serviced housing blocks, and scheduled ADSS fiber expansion."
+          },
+          "packages": {
+            "eyebrow": "FTTH Tariff Directory",
+            "title": "Internet Packages & Fiber Plans",
+            "description": "Official NexGen Domestic (Diamond Series) and NexGen Business (True Series) broadband packages synced with real-time MikroTik and Cisco RADIUS policies.",
+            "domesticHeading": "NexGen Domestic",
+            "domesticSubtitle": "Diamond Series — Reliable unlimited home fiber broadband plans.",
+            "businessHeading": "NexGen Business",
+            "businessSubtitle": "True Series — High-priority optical bandwidth built for offices and enterprises.",
+            "domesticOtcNote": "* OTC (One-Time Installation & Hardware Charges) will be charged accordingly.",
+            "businessOtcNote": "* OTC (One-Time Installation, Router & Deployment Charges) will be charged accordingly.",
+            "cardCtaLabel": "Request Connection",
+            "priceUnitLabel": "PKR / month",
+            "diaTitle": "Dedicated Bandwidth (DIA) Available",
+            "diaDescription": "Need 1:1 uncontended Dedicated Internet Access (DIA), custom CIR capacity, BGP peering, or static IPv4 blocks for your enterprise, campus, or ISP?",
+            "diaContactEmail": "info@nexgentele.com",
+            "diaButtonLabel": "Contact for DIA Quote"
+          },
+          "register": {
+            "eyebrow": "My NexGen · Sign Up",
+            "title": "New Connection Request Form",
+            "description": "Submit your personal details, preferred package, and CNIC verification online for fast branch approval and installation.",
+            "enableExternalEmbed": false,
+            "externalEmbedUrl": "https://ncr.nexgentele.com",
+            "embedTitle": "Official New Connection Request (NCR) Form",
+            "embedDescription": "Complete the form from ncr.nexgentele.com directly below. If your browser blocks embedded forms, use the button to open it in a new tab.",
+            "embedHeightPx": 760,
+            "showLocalRegistrationForm": true,
+            "localFormHeading": "Direct Branch Portal Pre-Registration (Backup Intake)"
+          },
+          "about": {
+            "eyebrow": "Explore · Who We Are",
+            "title": "About NexGen Telecommunication Pvt Ltd",
+            "description": "Building carrier-grade regional optical fiber networks, dedicated DIA backbones, and custom business software across multiple cities and towns.",
+            "storyHeading": "Engineering-Led Connectivity & Digital Transformation",
+            "storyParagraphs": [
+              "NexGen Telecommunication was founded to replace fragile aerial copper and congested wireless relays with end-to-end GPON and active Ethernet optical distribution. Every branch operates as a self-contained operational unit with its own OLT racks, redundant 10G backhaul, MikroTik/Cisco BRAS routers, and full-time field splicing specialists.",
+              "Across our growing multi-city branch footprint, our centralized billing and FreeRADIUS CoA engine ensures zero manual delays—when a subscriber pays via digital wallet or IBFT, line speed and expiry update automatically in under 30 seconds.",
+              "Beyond connectivity, our software engineering division delivers custom business management software, automated portals, and high-converting websites tailored for regional enterprises."
+            ],
+            "highlights": [
+              {
+                "title": "Multi-Branch Resilience",
+                "text": "Dual-homed BGP uplinks and protected SFP+ ring topologies connect every regional branch node."
+              },
+              {
+                "title": "Transparent Operations",
+                "text": "Unified tax-compliant invoicing, WhatsApp notices, and branch-level hardware warranty."
+              },
+              {
+                "title": "Custom Software & Web Engineering",
+                "text": "Full-stack business automation tools, ERPs, APIs, and responsive corporate websites delivered end-to-end."
+              }
+            ]
+          },
+          "business": {
+            "eyebrow": "Explore · Enterprise Solutions",
+            "title": "NexGen Business, DIA & Custom Software",
+            "description": "Carrier-grade optical access, 1:1 Dedicated Internet Access (DIA) bandwidth, custom enterprise software, and website development.",
+            "ctaTitle": "Need Dedicated DIA Bandwidth or Custom Software?",
+            "ctaSubtitle": "Email our enterprise engineering desk at info@nexgentele.com for DIA bandwidth quotes, SLA circuits, or custom software and website proposals.",
+            "ctaButtonLabel": "Request Feasibility Survey",
+            "items": [
+              {
+                "title": "Dedicated Internet Access (DIA)",
+                "spec": "1:1 Contention · info@nexgentele.com",
+                "desc": "Symmetric dedicated optical circuits tailored for hospitals, diagnostic labs, banks, campuses, and corporate offices with 99.9% SLA."
+              },
+              {
+                "title": "True Series Business Broadband",
+                "spec": "True 10 Mbps – True 100 Mbps",
+                "desc": "High-priority fiber plans from PKR 2,800 to PKR 12,000/month with unlimited data and responsive branch technical support."
+              },
+              {
+                "title": "Custom Business Software Development",
+                "spec": "ERP · Billing · Automation",
+                "desc": "Bespoke desktop and cloud software for retail, healthcare, education, ISPs, and distribution businesses with role-based access and reporting."
+              },
+              {
+                "title": "Website & Web App Development",
+                "spec": "Responsive · SEO-Ready",
+                "desc": "Modern corporate websites, customer self-service portals, booking platforms, and e-commerce stores designed for speed and conversion."
+              },
+              {
+                "title": "Static IPv4 & Reverse DNS (PTR)",
+                "spec": "/30 & /29 Routed Subnets",
+                "desc": "Clean public IPv4 blocks for ERP servers, PACS medical imaging, remote VPN concentrators, and mail relays."
+              },
+              {
+                "title": "Branch-to-HQ Layer 2 MPLS / VLAN",
+                "spec": "Private Point-to-Multipoint",
+                "desc": "Connect regional retail branches and warehouses directly to your central head office over isolated optical tunnels."
+              }
+            ]
+          },
+          "services": {
+            "eyebrow": "Explore · Services Catalogue",
+            "title": "Telecommunication & Digital Services Catalogue",
+            "description": "Optical fiber broadband, Dedicated Bandwidth (DIA), custom business software, website development, and managed network infrastructure.",
+            "ctaTitle": "Ready to launch your network or custom software project?",
+            "ctaSubtitle": "Contact our engineering desk at info@nexgentele.com or register a new connection request online.",
+            "ctaButtonLabel": "Schedule Technical Survey",
+            "items": [
+              {
+                "title": "NexGen Domestic & Business Fiber",
+                "spec": "Diamond 4–20M · True 10–100M",
+                "desc": "Low-latency GPON home and commercial broadband with dual-band ONT hardware and unlimited monthly data."
+              },
+              {
+                "title": "Dedicated Bandwidth (DIA)",
+                "spec": "Contact info@nexgentele.com",
+                "desc": "Guaranteed CIR uncontended optical throughput with BGP routing, static IPv4 allocation, and priority SLA restoration."
+              },
+              {
+                "title": "Custom Software Development",
+                "spec": "Tailored Business Systems",
+                "desc": "End-to-end engineering for billing systems, CRMs, inventory managers, HR portals, and custom API integrations."
+              },
+              {
+                "title": "Website & Portal Development",
+                "spec": "Modern Web Engineering",
+                "desc": "Fast, mobile-first business websites, online forms, payment gateway integrations, and CMS-powered web platforms."
+              },
+              {
+                "title": "Managed Cloud & CCTV Backhaul",
+                "spec": "NVR & Branch Aggregation",
+                "desc": "Dedicated upstream profiles tuned for continuous HD surveillance feeds and cloud backup replication."
+              },
+              {
+                "title": "RADIUS Auto-Recharge Billing",
+                "spec": "< 30s CoA Provisioning",
+                "desc": "Automated PPPoE/Hotspot authorization linked directly with digital wallets and IBFT confirmation."
+              }
+            ]
+          },
+          "offers": {
+            "eyebrow": "Explore · Promotions",
+            "title": "Current Fiber Offers & Business Rebates",
+            "description": "Seasonal branch incentives, waived setup programs, and bundled software + connectivity discounts across our regional network.",
+            "items": [
+              {
+                "title": "Zero Installation Fee on Enterprise & DIA",
+                "badge": "Business Offer",
+                "details": "Standard installation fee waived for qualifying corporate, clinic, and school dedicated fiber activations. Contact info@nexgentele.com."
+              },
+              {
+                "title": "Instant Wallet Auto-Extension Bonus",
+                "badge": "Digital Billing",
+                "details": "Pay any monthly invoice 3 days before due date via Customer Portal to maintain continuous zero-interruption RADIUS uptime."
+              },
+              {
+                "title": "Website & Custom Software Bundle",
+                "badge": "Digital Solutions",
+                "details": "Business True & DIA subscribers qualify for priority onboarding and bundled pricing on custom business software and websites."
+              }
+            ]
+          },
+          "blog": {
+            "eyebrow": "Explore · Engineering Journal",
+            "title": "NexGen Fiber & Technology Blog",
+            "description": "Field deployment updates, network engineering notes, software case studies, and multi-city expansion milestones.",
+            "posts": [
+              {
+                "date": "December 2026",
+                "tag": "Network Rollout",
+                "title": "Scaling 24-Core ADSS Optical Distribution Across New District Sectors",
+                "summary": "How our regional engineering units deploy outdoor FAT enclosures and OTDR-certified splitters to light up new residential and commercial corridors."
+              },
+              {
+                "date": "December 2026",
+                "tag": "Core Infrastructure",
+                "title": "Zero-Touch Auto-Recharge with MikroTik CCR & Cisco ASR CoA",
+                "summary": "Inside our sub-30-second payment reconciliation pipeline linking digital wallet callbacks directly to FreeRADIUS CoA."
+              },
+              {
+                "date": "November 2026",
+                "tag": "Software Engineering",
+                "title": "Building Custom ERP & Website Platforms for Growing Regional Businesses",
+                "summary": "How our software team helps clinics, distributors, and retail chains streamline invoicing, inventory, and online customer requests."
+              }
+            ]
+          },
+          "careers": {
+            "eyebrow": "Work With Us",
+            "title": "Careers at NexGen Telecommunication",
+            "description": "Join our network engineers, field splicing specialists, software developers, and regional branch teams.",
+            "roles": [
+              {
+                "title": "Optical Fiber Fusion Splicer & Lineman",
+                "location": "Regional Branch Field Ops",
+                "type": "Full-Time · Field Ops",
+                "details": "Operate OTDR and fusion splicers, terminate FAT/ODF enclosures, and install GPON drop cables."
+              },
+              {
+                "title": "NOC & MikroTik / FreeRADIUS Engineer",
+                "location": "Central Head Office",
+                "type": "Full-Time · Core Engineering",
+                "details": "Manage CCR PPPoE concentrators, Cisco ASR CoA policies, and proactive optical attenuation monitoring."
+              },
+              {
+                "title": "Full-Stack Software & Web Developer",
+                "location": "Head Office / Hybrid",
+                "type": "Full-Time · Digital Division",
+                "details": "Build custom business software, REST APIs, billing automation tools, and responsive client websites."
+              }
+            ]
+          },
+          "contact": {
+            "eyebrow": "Support & Regional Desks",
+            "title": "Branch Offices & Direct Support",
+            "description": "Every NexGen branch maintains a walk-in billing desk, WhatsApp Business line, and dedicated local splicing crew. For DIA & software inquiries, email info@nexgentele.com.",
+            "nocTitle": "24/7 Core NOC, DIA & Software Desk",
+            "nocDescription": "Subscribers can open optical health tickets or chat live with engineers from the Customer Portal. For Dedicated Bandwidth (DIA), custom software, or website development contact info@nexgentele.com.",
+            "fieldImageUrl": "/src/assets/images/fiber_field_ops_1797852925389.jpg"
+          },
+          "manuals": {
+            "eyebrow": "Support · Technical Documentation",
+            "title": "ONT & Router Manuals",
+            "description": "Practical hardware installation guides, optical LED diagnostics, and Wi-Fi placement recommendations.",
+            "guides": [
+              {
+                "title": "ZTE F660 Dual-Band GPON ONT Quick Setup",
+                "steps": [
+                  "Verify the green PON indicator stays solid (blinking green indicates optical sync; red LOS indicates fiber patch cord looseness).",
+                  "Avoid sharp bends tighter than 3 cm on the yellow/blue SC-APC optical patch cord.",
+                  "Connect to the 5 GHz SSID printed on the underside label for maximum throughput."
+                ]
+              },
+              {
+                "title": "MikroTik hAP ac2 Enterprise Router Guidelines",
+                "steps": [
+                  "Port Ether1 is reserved for WAN / ONT bridge uplink; Ports Ether2–Ether5 serve local wired LAN switches.",
+                  "Keep router firmware updated via your Customer Portal support ticket before changing bridge VLAN settings."
+                ]
+              }
+            ]
+          },
+          "hardware": {
+            "eyebrow": "Support · Transparent Schedule",
+            "title": "Hardware & Installation Charges",
+            "description": "Standardized CPE equipment, drop-cable allowances, and optical terminal pricing across all NexGen branches.",
+            "rows": [
+              {
+                "item": "GPON Dual-Band ONU (ZTE F660 / Equiv.)",
+                "price": "PKR 4,800",
+                "notes": "1-Year Branch Replacement Warranty"
+              },
+              {
+                "item": "Standard Home Fiber Setup & Splicing",
+                "price": "PKR 2,000 – 2,500",
+                "notes": "Includes up to 150m drop fiber & SC-APC termination"
+              },
+              {
+                "item": "Enterprise & DIA Setup",
+                "price": "Custom / Waived",
+                "notes": "Contact info@nexgentele.com for site survey quote"
+              },
+              {
+                "item": "MikroTik hAP ac2 Enterprise CPE Router",
+                "price": "PKR 14,500",
+                "notes": "Optional commercial dual-band routing"
+              },
+              {
+                "item": "Extra 2-Core FTTH Drop Fiber (Beyond 150m)",
+                "price": "PKR 35 / meter",
+                "notes": "Metered only where pole distance exceeds 150m"
+              }
+            ]
+          },
+          "payments": {
+            "eyebrow": "Support · Instant Auto-Recharge",
+            "title": "Payment Options & Billing Channels",
+            "description": "Settle monthly fiber invoices anytime with automated RADIUS line renewal and instant digital receipts.",
+            "methods": [
+              {
+                "title": "JazzCash Mobile Wallet & Till",
+                "desc": "Pay directly inside the Customer Portal or enter your NexGen Invoice Number via JazzCash app for automatic RADIUS extension."
+              },
+              {
+                "title": "EasyPaisa Digital Billing",
+                "desc": "Instant merchant verification triggers FreeRADIUS CoA recharge in under 30 seconds with WhatsApp receipt confirmation."
+              },
+              {
+                "title": "Bank IBFT & Local Branch Cash Desk",
+                "desc": "Transfer to your regional branch IBAN listed on every monthly PDF invoice or visit any NexGen branch walk-in desk."
+              }
+            ]
+          },
+          "faqs": {
+            "eyebrow": "Support · Knowledge Base",
+            "title": "Frequently Asked Questions",
+            "description": "Clear answers on fiber installation timelines, DIA bandwidth, custom software, billing, and CPE hardware.",
+            "items": [
+              {
+                "q": "How fast is my connection restored after paying an overdue invoice?",
+                "a": "Payments verified through the Customer Portal (JazzCash or EasyPaisa) trigger automated MikroTik/Cisco RADIUS CoA provisioning within 30 seconds."
+              },
+              {
+                "q": "How long does a new FTTH installation take once my area is live?",
+                "a": "In active optical sectors served by any regional NexGen branch, drop splicing and ONU activation typically complete within 24–48 hours of branch approval."
+              },
+              {
+                "q": "How do I request Dedicated Bandwidth (DIA)?",
+                "a": "For Dedicated Internet Access (DIA) bandwidth quotes, SLA guarantees, or BGP peering, email info@nexgentele.com with your location and required capacity."
+              },
+              {
+                "q": "Do you build custom software and business websites?",
+                "a": "Yes. NexGen builds bespoke business management software, billing systems, web applications, and responsive corporate websites. Contact info@nexgentele.com to discuss your project."
+              },
+              {
+                "q": "Do you provide static IPv4 addresses for CCTV or medical labs?",
+                "a": "Yes, routed static IPv4 addresses and custom PTR DNS entries are available on Business & DIA packages."
+              }
+            ]
+          },
+          "security": {
+            "eyebrow": "Support · Trust & Assurance",
+            "title": "Network Security Advisory",
+            "description": "Infrastructure hardening practices, subscriber isolation, and responsible vulnerability disclosure.",
+            "heading": "Subscriber & Core Infrastructure Safeguards",
+            "paragraphs": [
+              "NexGen enforces L2 client port isolation on all GPON OLTs, encrypted RADIUS CoA secrets per branch NAS router, and role-segmented staff access logs.",
+              "Customers are encouraged to change default Wi-Fi passphrases immediately after ONT installation and never share portal passwords over unverified channels."
+            ]
+          },
+          "privacy": {
+            "eyebrow": "Legal · Data Protection",
+            "title": "Privacy Policy",
+            "description": "How NexGen Telecommunication collects, protects, and retains subscriber KYC and billing records.",
+            "heading": "Subscriber Information & Regulatory Compliance",
+            "paragraphs": [
+              "Subscriber identification details (full name, CNIC, installation address, and mobile number) are collected solely for lawful telecom service provisioning, Pakistan Telecommunication Authority (PTA) compliance, monthly tax invoicing, and automated RADIUS session accounting.",
+              "Payment gateway tokens and portal passwords are stored using salted cryptographic hashes and never sold or shared with third-party advertising brokers."
+            ]
+          },
+          "terms": {
+            "eyebrow": "Legal · Service Agreement",
+            "title": "Terms & Conditions",
+            "description": "Standard subscription, installation, billing, acceptable use, and service termination terms for NexGen Telecommunication services.",
+            "heading": "Subscriber Service Terms & Conditions",
+            "paragraphs": [
+              "1. Service Agreement: By submitting a New Connection Request or activating service, you agree to subscribe to NexGen Telecommunication internet services subject to optical coverage verification and branch feasibility approval.",
+              "2. Installation & OTC: One-Time Charges (OTC), hardware fees, and extra drop-cable charges beyond standard allowance apply according to premises location and selected tier.",
+              "3. Payment Terms: All monthly subscription and applicable taxes are payable in advance. Late payments may result in automated RADIUS suspension or reconnection charges.",
+              "4. Service Quality & Maintenance: NexGen strives to maintain stable speeds, low latency, and prompt local support. Planned maintenance or upstream fiber cuts may temporarily affect availability.",
+              "5. Data Privacy & Regulatory Compliance: Your personal information, CNIC copies, and contact details are securely stored for PTA compliance, billing, and installation verification only.",
+              "6. Termination & Equipment: Either party may terminate the service with prior written notice after clearing any outstanding balance and returning company-owned CPE equipment where applicable."
+            ]
+          },
+          "hse": {
+            "eyebrow": "Legal · Occupational Safety",
+            "title": "Health, Safety & Environment (HSE) Policy",
+            "description": "Mandatory safety standards governing aerial ADSS stringing, ladder/pole operations, and optical laser termination.",
+            "heading": "Field Crew & Optical Safety Standards",
+            "bullets": [
+              "All field splicing units enforce insulated PPE, safety harnesses for elevated pole clamping, and minimum clearance from 11kV distribution lines.",
+              "Optical glass fiber offcuts from fusion splicing are collected in sealed sharps containers—never left inside residential premises.",
+              "All backup LiFePO4 battery banks at district OLT nodes undergo quarterly thermal and isolation inspections."
+            ],
+            "auditNote": "Audited regularly across all active NexGen Telecommunication regional branches and field units."
+          }
+        },
+        "footer": {
+          "bio": "NexGen Telecommunication Pvt Ltd is a multi-city optical fiber internet and digital solutions provider—delivering Diamond domestic broadband, True business fiber, Dedicated DIA bandwidth (info@nexgentele.com), custom software, and website development.",
+          "logoUrl": "/brand/nexgen-logo-horizontal.png",
+          "copyrightText": "© 2026 NexGen Telecommunication Pvt Ltd. All rights reserved.",
+          "bottomRightText": "",
+          "connectTitle": "Connect",
+          "columns": [
+            {
+              "id": "explore",
+              "title": "Explore",
+              "links": [
+                {
+                  "id": "about",
+                  "label": "About",
+                  "targetType": "page",
+                  "targetValue": "about",
+                  "enabled": true
+                },
+                {
+                  "id": "blog",
+                  "label": "Blog",
+                  "targetType": "page",
+                  "targetValue": "blog",
+                  "enabled": true
+                },
+                {
+                  "id": "business",
+                  "label": "Business & DIA",
+                  "targetType": "page",
+                  "targetValue": "business",
+                  "enabled": true
+                },
+                {
+                  "id": "offers",
+                  "label": "Offers",
+                  "targetType": "page",
+                  "targetValue": "offers",
+                  "enabled": true
+                },
+                {
+                  "id": "coverage",
+                  "label": "Coverage Areas",
+                  "targetType": "page",
+                  "targetValue": "coverage",
+                  "enabled": true
+                },
+                {
+                  "id": "packages",
+                  "label": "Internet Packages",
+                  "targetType": "page",
+                  "targetValue": "packages",
+                  "enabled": true
+                },
+                {
+                  "id": "services",
+                  "label": "Services & Software",
+                  "targetType": "page",
+                  "targetValue": "services",
+                  "enabled": true
+                }
+              ]
+            },
+            {
+              "id": "work_with_us",
+              "title": "Work with us",
+              "links": [
+                {
+                  "id": "careers",
+                  "label": "Careers",
+                  "targetType": "page",
+                  "targetValue": "careers",
+                  "enabled": true
+                }
+              ]
+            },
+            {
+              "id": "support",
+              "title": "Support",
+              "links": [
+                {
+                  "id": "contact",
+                  "label": "Contact",
+                  "targetType": "page",
+                  "targetValue": "contact",
+                  "enabled": true
+                },
+                {
+                  "id": "manuals",
+                  "label": "Manuals",
+                  "targetType": "page",
+                  "targetValue": "manuals",
+                  "enabled": true
+                },
+                {
+                  "id": "hardware",
+                  "label": "Hardware Charges",
+                  "targetType": "page",
+                  "targetValue": "hardware",
+                  "enabled": true
+                },
+                {
+                  "id": "payments",
+                  "label": "Payment Options",
+                  "targetType": "page",
+                  "targetValue": "payments",
+                  "enabled": true
+                },
+                {
+                  "id": "faqs",
+                  "label": "FAQs",
+                  "targetType": "page",
+                  "targetValue": "faqs",
+                  "enabled": true
+                },
+                {
+                  "id": "security",
+                  "label": "Security Advisory",
+                  "targetType": "page",
+                  "targetValue": "security",
+                  "enabled": true
+                }
+              ]
+            },
+            {
+              "id": "my_nexgen",
+              "title": "My NexGen",
+              "links": [
+                {
+                  "id": "register",
+                  "label": "New Connection",
+                  "targetType": "page",
+                  "targetValue": "register",
+                  "enabled": true
+                },
+                {
+                  "id": "portal",
+                  "label": "Log in",
+                  "targetType": "portal",
+                  "targetValue": "/portal",
+                  "enabled": true
+                }
+              ]
+            },
+            {
+              "id": "legal",
+              "title": "Legal",
+              "links": [
+                {
+                  "id": "privacy",
+                  "label": "Privacy Policy",
+                  "targetType": "page",
+                  "targetValue": "privacy",
+                  "enabled": true
+                },
+                {
+                  "id": "terms",
+                  "label": "Terms & Conditions",
+                  "targetType": "page",
+                  "targetValue": "terms",
+                  "enabled": true
+                },
+                {
+                  "id": "hse",
+                  "label": "HSE Policy",
+                  "targetType": "page",
+                  "targetValue": "hse",
+                  "enabled": true
+                }
+              ]
+            }
+          ],
+          "socialLinks": [
+            {
+              "id": "x",
+              "label": "NexGen on X",
+              "badgeText": "X",
+              "url": "https://x.com",
+              "enabled": true
+            },
+            {
+              "id": "linkedin",
+              "label": "NexGen on LinkedIn",
+              "badgeText": "in",
+              "url": "https://linkedin.com",
+              "enabled": true
+            },
+            {
+              "id": "facebook",
+              "label": "NexGen on Facebook",
+              "badgeText": "f",
+              "url": "https://facebook.com",
+              "enabled": true
+            },
+            {
+              "id": "instagram",
+              "label": "NexGen on Instagram",
+              "badgeText": "ig",
+              "url": "https://instagram.com",
+              "enabled": true
+            },
+            {
+              "id": "threads",
+              "label": "NexGen on Threads",
+              "badgeText": "@",
+              "url": "https://threads.net",
+              "enabled": true
+            },
+            {
+              "id": "whatsapp",
+              "label": "NexGen WhatsApp Support",
+              "badgeText": "WA",
+              "url": "",
+              "enabled": true
+            }
+          ]
+        },
+        "meta": {
+          "version": "1.0.0",
+          "lastReleaseNote": "Initial multi-branch CMS baseline configuration.",
+          "updatedAt": "1970-01-01T00:00:00.000Z",
+          "updatedBy": "System Default"
+        },
+        "customModules": [],
+        "monetization": {
+          "enabled": true,
+          "clientId": "ca-pub-4669817102911822",
+          "autoAdsEnabled": true,
+          "showManualSlots": true,
+          "homeSlotId": "",
+          "packagesSlotId": "",
+          "subpageSlotId": "",
+          "adsTxtContent": "google.com, pub-4669817102911822, DIRECT, f08c47fec0942fa0"
+        }
+      }
+    }
+  ]
+}

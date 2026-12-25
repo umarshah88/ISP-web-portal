@@ -1,0 +1,6 @@
+{
+  "name": "NexGen ISP Platform",
+  "description": "Multi-branch ISP management CRM, billing, RADIUS auto-recharge, customer portal, and AI operations console for NexGen Telecommunication Pvt Ltd.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
