@@ -17,6 +17,7 @@ import {
   Package as PackageIcon,
   Receipt,
   Settings,
+  User as UserIcon,
   UserCog,
   Users,
   Wallet,
@@ -55,13 +56,17 @@ import { PublicWebsite } from './components/PublicWebsite';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { UsersAccessView } from './components/UsersAccessView';
 import { WebsiteCmsView } from './components/WebsiteCmsView';
+import { BranchPublicPage } from './components/BranchPublicPage';
+import { MyProfileModal } from './components/MyProfileModal';
 import { InstallWizardView } from './components/InstallWizardView';
 import {
+  getDedicatedBranchPath,
   getPublicPagePath,
+  parseDedicatedBranchCode,
   parsePublicPageFromPath,
   type PublicPageSlug,
 } from './shared/publicRoutes';
-import { ALL_BRANCH_MODULE_KEYS, hasPermission } from './shared/ispRules';
+import { ALL_BRANCH_MODULE_KEYS, hasPermission, STAFF_ROLE_LABELS } from './shared/ispRules';
 import type {
   BranchModuleKey,
   PermissionKey,
@@ -77,6 +82,7 @@ interface RouteTarget {
   portal: PortalType;
   entry: PortalEntryType;
   branchCode: string;
+  dedicatedBranchCode?: string | null;
 }
 
 interface NavItem {
@@ -196,17 +202,33 @@ function parseRouteFromUrl(): RouteTarget {
       branchCode: branchMatch[1].toUpperCase(),
     };
   }
+  const dedicatedBranchCode = parseDedicatedBranchCode(path);
+  if (dedicatedBranchCode) {
+    return {
+      surface: 'public',
+      publicPage: 'home',
+      portal: 'super-admin',
+      entry: 'admin',
+      branchCode: dedicatedBranchCode,
+      dedicatedBranchCode,
+    };
+  }
   return {
     surface: 'public',
     publicPage: parsePublicPageFromPath(path),
     portal: 'super-admin',
     entry: 'admin',
     branchCode: 'MAIN',
+    dedicatedBranchCode: null,
   };
 }
 
 function buildRoutePath(target: RouteTarget): string {
-  if (target.surface === 'public') return getPublicPagePath(target.publicPage);
+  if (target.surface === 'install') return '/install';
+  if (target.surface === 'public') {
+    if (target.dedicatedBranchCode) return getDedicatedBranchPath(target.dedicatedBranchCode);
+    return getPublicPagePath(target.publicPage);
+  }
   if (target.entry === 'admin' || target.portal === 'super-admin') return '/admin';
   if (target.entry === 'manager') return '/manager';
   if (target.entry === 'staff') return '/staff';
@@ -229,7 +251,9 @@ export default function App() {
   const [sessionBranchId, setSessionBranchId] = useState<number | null>(null);
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   useEffect(() => {
     const onQuotaExceeded = () => setMapsQuotaExceeded(true);
@@ -297,7 +321,13 @@ export default function App() {
           : '';
       const payload = await apiRequest<BootstrapPayload>(`/api/bootstrap${qs}`);
       setData(payload);
-    } catch {
+      setAuthError(null);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to load workspace after sign-in.';
+      setAuthError(msg);
       setAuthToken(null);
       setSessionToken(null);
       setSessionPortal(null);
@@ -319,6 +349,7 @@ export default function App() {
   }, [route.surface, route.publicPage, route.portal, route.entry, route.branchCode, activeTab]);
 
   const handleAuthenticated = (session: AuthSessionResponse, branchCode?: string) => {
+    setAuthError(null);
     setAuthToken(session.token);
     setSessionToken(session.token);
     setSessionPortal(session.portalType);
@@ -331,6 +362,8 @@ export default function App() {
   };
 
   const handleSignOut = () => {
+    void apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    setAuthError(null);
     setAuthToken(null);
     setSessionToken(null);
     setSessionPortal(null);
@@ -418,6 +451,56 @@ export default function App() {
   }
 
   if (route.surface === 'public') {
+    if (route.dedicatedBranchCode) {
+      const matchedBranch = siteData.publicBranches.find(
+        (b) => b.code.toUpperCase() === route.dedicatedBranchCode!.toUpperCase()
+      );
+      return (
+        <>
+          {quotaBanner}
+          <BranchPublicPage
+            branch={matchedBranch}
+            branchCode={route.dedicatedBranchCode}
+            cms={siteData.siteCms}
+            branches={siteData.publicBranches}
+            packages={siteData.publicPackages}
+            coverageAreas={siteData.publicCoverageAreas}
+            onNavigatePage={(slug) =>
+              navigateTo({
+                surface: 'public',
+                publicPage: slug,
+                portal: 'super-admin',
+                entry: 'admin',
+                branchCode: 'MAIN',
+                dedicatedBranchCode: null,
+              })
+            }
+            onSelectBranchPage={(code) =>
+              navigateTo({
+                surface: 'public',
+                publicPage: 'home',
+                portal: 'super-admin',
+                entry: 'admin',
+                branchCode: code,
+                dedicatedBranchCode: code.toUpperCase(),
+              })
+            }
+            onEnterWorkspace={(portal, branchCode) =>
+              navigateTo({
+                surface: 'portal',
+                publicPage: 'home',
+                portal,
+                entry: portal === 'customer' ? 'customer' : portal === 'branch' ? 'branch' : 'admin',
+                branchCode: branchCode || siteData.publicBranches[0]?.code || 'MAIN',
+                dedicatedBranchCode: null,
+              })
+            }
+          />
+          <OfflineIndicator />
+        </>
+      );
+    }
+
     return (
       <>
         {quotaBanner}
@@ -434,6 +517,17 @@ export default function App() {
               portal: 'super-admin',
               entry: 'admin',
               branchCode: 'MAIN',
+              dedicatedBranchCode: null,
+            })
+          }
+          onSelectBranchPage={(code) =>
+            navigateTo({
+              surface: 'public',
+              publicPage: 'home',
+              portal: 'super-admin',
+              entry: 'admin',
+              branchCode: code,
+              dedicatedBranchCode: code.toUpperCase(),
             })
           }
           onEnterWorkspace={(portal, branchCode) =>
@@ -443,6 +537,7 @@ export default function App() {
               portal,
               entry: portal === 'customer' ? 'customer' : portal === 'branch' ? 'branch' : 'admin',
               branchCode: branchCode || siteData.publicBranches[0]?.code || 'MAIN',
+              dedicatedBranchCode: null,
             })
           }
           onRegistered={fetchSiteData}
@@ -483,6 +578,7 @@ export default function App() {
             })
           }
           onRefreshSiteData={fetchSiteData}
+          externalError={authError}
         />
         <OfflineIndicator />
       </>
@@ -498,7 +594,34 @@ export default function App() {
   }
 
   if (!data) {
-    return null;
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-md text-center space-y-3">
+          <h1 className="font-display text-lg font-semibold text-slate-900">
+            Workspace Unavailable
+          </h1>
+          <p className="text-sm text-slate-600">
+            {authError || 'Unable to load portal data. Please retry or sign in again.'}
+          </p>
+          <div className="flex items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => fetchBootstrap()}
+              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const effectiveRole =
@@ -645,17 +768,17 @@ export default function App() {
               />
             )}
             <div>
-              <div className="text-xs text-slate-500">
+              <div className="text-xs font-semibold text-blue-700">
                 {data.portalType === 'customer'
                   ? `Customer Portal · ${activeBranch?.name ?? 'NexGen'}`
                   : data.portalType === 'branch'
-                    ? `${activeBranch?.name ?? 'Branch'} Portal (${activeBranch?.prefix ?? ''}) / ${currentNav?.label ?? 'Overview'}`
-                    : `Central HQ / ${currentNav?.label ?? 'Overview'}`}
+                    ? `${activeBranch?.name ?? 'Branch Office'} (${activeBranch?.prefix ?? ''})`
+                    : `Central HQ · Super Admin`}
               </div>
               <h1 className="font-display text-base font-bold text-slate-900">
                 {data.portalType === 'customer'
-                  ? 'Subscriber Account'
-                  : currentNav?.label ?? 'Overview'}
+                  ? `Welcome, ${data.activeUser.name}`
+                  : `Welcome, ${data.activeUser.name} · ${currentNav?.label ?? 'Overview'}`}
               </h1>
             </div>
           </div>
@@ -680,9 +803,30 @@ export default function App() {
               </div>
             )}
 
-            <div className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 text-slate-700 font-medium">
-              {data.activeUser.name} · <span className="font-mono">{data.activeUser.role}</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              title="Edit my profile & photo"
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-800 font-medium cursor-pointer"
+            >
+              <span className="w-6 h-6 rounded-full bg-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+                {data.activeUser.avatarDataUrl ? (
+                  <img
+                    src={data.activeUser.avatarDataUrl}
+                    alt={data.activeUser.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <UserIcon className="w-3.5 h-3.5 text-slate-500" />
+                )}
+              </span>
+              <span>{data.activeUser.name}</span>
+              <span className="text-[10px] font-mono text-slate-500">
+                {data.activeUser.role === 'customer'
+                  ? 'Subscriber'
+                  : STAFF_ROLE_LABELS[data.activeUser.role] ?? data.activeUser.role}
+              </span>
+            </button>
 
             {data.portalType === 'super-admin' && (
               <select
@@ -949,6 +1093,15 @@ export default function App() {
           )}
         </main>
       </div>
+      {profileModalOpen && (
+        <MyProfileModal
+          user={data.activeUser}
+          onClose={() => setProfileModalOpen(false)}
+          onSaved={async () => {
+            await fetchBootstrap();
+          }}
+        />
+      )}
       <OfflineIndicator />
     </div>
   );

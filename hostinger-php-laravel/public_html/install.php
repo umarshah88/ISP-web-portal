@@ -1,8 +1,9 @@
 <?php
 /**
  * NexGen ISP Platform — Hostinger Shared Hosting PHP 8.1+ Install Wizard
- * Upload to public_html/install.php. Locks itself with storage/install.lock when complete.
- * Delete this file after installation finishes.
+ * Auto-launches when visiting nexgentele.com before installation.
+ * Imports database/schema.sql + optional database/seed.sql with quote-aware SQL parsing,
+ * creates the Super Admin account, writes config.php, and locks with storage/install.lock.
  */
 declare(strict_types=1);
 session_start();
@@ -12,6 +13,7 @@ $storageDir = $rootDir . '/storage';
 $lockFile = $storageDir . '/install.lock';
 $configFile = $rootDir . '/config.php';
 $schemaFile = $rootDir . '/database/schema.sql';
+$seedFile = $rootDir . '/database/seed.sql';
 
 if (!isset($_SESSION['install_csrf'])) {
     $_SESSION['install_csrf'] = bin2hex(random_bytes(32));
@@ -22,7 +24,72 @@ function h(string $v): string {
     return htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 }
 
-function runChecks(string $rootDir, string $storageDir, string $schemaFile): array {
+/**
+ * Splits a SQL dump into statements while safely ignoring semicolons inside
+ * single/double-quoted strings (essential for JSON columns like site_cms).
+ */
+function splitSqlStatements(string $sql): array {
+    $statements = [];
+    $buffer = '';
+    $len = strlen($sql);
+    $inSingle = false;
+    $inDouble = false;
+    $escape = false;
+
+    for ($i = 0; $i < $len; $i++) {
+        $ch = $sql[$i];
+        $next = $i + 1 < $len ? $sql[$i + 1] : '';
+
+        if (!$inSingle && !$inDouble && $ch === '-' && $next === '-') {
+            while ($i < $len && $sql[$i] !== "\n") {
+                $i++;
+            }
+            continue;
+        }
+        if (!$inSingle && !$inDouble && $ch === '#') {
+            while ($i < $len && $sql[$i] !== "\n") {
+                $i++;
+            }
+            continue;
+        }
+        if ($escape) {
+            $buffer .= $ch;
+            $escape = false;
+            continue;
+        }
+        if ($ch === '\\' && ($inSingle || $inDouble)) {
+            $buffer .= $ch;
+            $escape = true;
+            continue;
+        }
+        if ($ch === "'" && !$inDouble) {
+            $inSingle = !$inSingle;
+            $buffer .= $ch;
+            continue;
+        }
+        if ($ch === '"' && !$inSingle) {
+            $inDouble = !$inDouble;
+            $buffer .= $ch;
+            continue;
+        }
+        if ($ch === ';' && !$inSingle && !$inDouble) {
+            $trimmed = trim($buffer);
+            if ($trimmed !== '') {
+                $statements[] = $trimmed;
+            }
+            $buffer = '';
+            continue;
+        }
+        $buffer .= $ch;
+    }
+    $tail = trim($buffer);
+    if ($tail !== '') {
+        $statements[] = $tail;
+    }
+    return $statements;
+}
+
+function runChecks(string $rootDir, string $storageDir, string $schemaFile, string $seedFile): array {
     $checks = [];
     $checks[] = [
         'label' => 'PHP Version (>= 8.1)',
@@ -59,6 +126,12 @@ function runChecks(string $rootDir, string $storageDir, string $schemaFile): arr
         'required' => true,
         'detail' => is_file($schemaFile) ? 'Found (' . number_format((int) filesize($schemaFile)) . ' bytes)' : 'Upload database/schema.sql',
     ];
+    $checks[] = [
+        'label' => 'Starter Data Seed (database/seed.sql)',
+        'ok' => is_file($seedFile),
+        'required' => false,
+        'detail' => is_file($seedFile) ? 'Included (' . number_format((int) filesize($seedFile)) . ' bytes — branches, packages, coverage & CMS)' : 'Optional — you can also import later',
+    ];
     return $checks;
 }
 
@@ -84,7 +157,7 @@ if (is_file($lockFile)) {
     exit;
 }
 
-$checks = runChecks($rootDir, $storageDir, $schemaFile);
+$checks = runChecks($rootDir, $storageDir, $schemaFile, $seedFile);
 $allRequiredOk = true;
 foreach ($checks as $c) {
     if ($c['required'] && !$c['ok']) $allRequiredOk = false;
@@ -92,6 +165,7 @@ foreach ($checks as $c) {
 
 $error = '';
 $success = false;
+$importedStatements = 0;
 $form = [
     'db_host' => 'localhost',
     'db_port' => '3306',
@@ -102,6 +176,7 @@ $form = [
     'admin_email' => '',
     'firebase_web_api_key' => '',
     'adsense_client_id' => 'ca-pub-4669817102911822',
+    'import_seed' => '1',
 ];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -111,7 +186,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Fix all required server/permission checks before installing.';
     } else {
         foreach (array_keys($form) as $k) {
-            $form[$k] = trim((string) ($_POST[$k] ?? ''));
+            if ($k === 'import_seed') {
+                $form[$k] = !empty($_POST['import_seed']) ? '1' : '0';
+            } else {
+                $form[$k] = trim((string) ($_POST[$k] ?? ''));
+            }
         }
         $adminPass = (string) ($_POST['admin_password'] ?? '');
         $dbPort = (int) ($form['db_port'] ?: 3306);
@@ -135,25 +214,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     PDO::ATTR_EMULATE_PREPARES => false,
                 ]);
 
-                // Import schema.sql safely
-                $sql = (string) file_get_contents($schemaFile);
-                $statements = array_filter(array_map('trim', explode(';', $sql)));
-                foreach ($statements as $stmt) {
-                    if ($stmt === '' || str_starts_with($stmt, '--')) continue;
+                // Import schema.sql using quote-aware splitter
+                $schemaSql = (string) file_get_contents($schemaFile);
+                foreach (splitSqlStatements($schemaSql) as $stmt) {
                     $pdo->exec($stmt);
+                    $importedStatements++;
                 }
 
-                // Import optional seed.sql if uploaded alongside install.php
-                $seedFile = $rootDir . '/database/seed.sql';
-                if (is_file($seedFile)) {
+                // Import starter seed.sql (branches, packages, coverage, CMS) if checked
+                if ($form['import_seed'] === '1' && is_file($seedFile)) {
                     $seedSql = (string) file_get_contents($seedFile);
-                    foreach (array_filter(array_map('trim', explode(';', $seedSql))) as $stmt) {
-                        if ($stmt === '' || str_starts_with($stmt, '--')) continue;
+                    foreach (splitSqlStatements($seedSql) as $stmt) {
                         $pdo->exec($stmt);
+                        $importedStatements++;
                     }
                 }
 
-                // Ensure at least one HQ branch exists for defaults
+                // Ensure at least one HQ branch exists
                 $branchCount = (int) $pdo->query('SELECT COUNT(*) FROM branches')->fetchColumn();
                 if ($branchCount === 0) {
                     $pdo->prepare(
@@ -165,14 +242,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'Head Office',
                         'Update branch address in Admin Console',
                         '',
-                        $form['admin_email'],
+                        strtolower($form['admin_email']),
                     ]);
                 }
 
-                // Create or update Super Admin account
+                // Ensure at least one package exists for Google Sign-In default assignment
+                $pkgCount = (int) $pdo->query('SELECT COUNT(*) FROM packages')->fetchColumn();
+                if ($pkgCount === 0) {
+                    $pdo->prepare(
+                        "INSERT INTO packages (name, speed_mbps, price, validity_days, category, description, is_active) VALUES ('Diamond 10 Mbps', 10, 2300, 30, 'domestic', 'Stable fiber speed for home users.', 1)"
+                    )->execute();
+                }
+
+                // Create or update Central HQ Super Admin account
                 $hash = password_hash($adminPass, PASSWORD_BCRYPT);
+                $adminEmail = strtolower($form['admin_email']);
                 $existing = $pdo->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
-                $existing->execute([strtolower($form['admin_email'])]);
+                $existing->execute([$adminEmail]);
                 $existingId = $existing->fetchColumn();
                 if ($existingId) {
                     $pdo->prepare(
@@ -181,10 +267,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $pdo->prepare(
                         "INSERT INTO users (branch_id, role, name, email, phone, password_hash, password_configured, is_active, approval_status) VALUES (NULL, 'super-admin', ?, ?, '', ?, 1, 1, 'approved')"
-                    )->execute([$form['admin_name'], strtolower($form['admin_email']), $hash]);
+                    )->execute([$form['admin_name'], $adminEmail, $hash]);
                 }
 
-                // Write config.php with var_export (no raw interpolation)
+                // Write config.php safely via var_export
                 $configData = [
                     'db_host' => $form['db_host'],
                     'db_port' => $dbPort,
@@ -201,13 +287,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 @chmod($configFile, 0640);
 
-                // Write lockfile
+                // Write storage/install.lock so nexgentele.com now launches the app
                 file_put_contents(
                     $lockFile,
                     json_encode([
                         'installed' => true,
                         'installed_at' => gmdate('c'),
-                        'super_admin_email' => strtolower($form['admin_email']),
+                        'super_admin_email' => $adminEmail,
                     ], JSON_PRETTY_PRINT),
                     LOCK_EX
                 );
@@ -223,10 +309,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>NexGen ISP Platform — Hostinger PHP/MySQL Installer</title>
+  <title>NexGen ISP Platform — Setup Wizard</title>
   <style>
     body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:32px 16px}
-    .wrap{max-width:760px;margin:0 auto}
+    .wrap{max-width:780px;margin:0 auto}
     .hero{background:#020617;color:#fff;padding:24px 28px;border-radius:16px;margin-bottom:20px}
     .hero small{color:#fbbf24;font-weight:700;letter-spacing:.12em;text-transform:uppercase;font-size:11px}
     .card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:24px;margin-bottom:18px}
@@ -237,10 +323,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
     @media(max-width:600px){.grid{grid-template-columns:1fr}}
     label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:4px}
-    input{width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px}
+    input[type=text],input[type=password],input[type=email],input:not([type]){width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px}
     .btn{background:#0f172a;color:#fff;border:0;border-radius:10px;padding:12px 20px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
     .err{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:12px 14px;border-radius:10px;font-size:13px;margin-bottom:16px}
-    .done{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:20px;border-radius:12px}
+    .done{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:24px;border-radius:14px}
   </style>
 </head>
 <body>
@@ -248,14 +334,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <div class="hero">
     <small>Hostinger Shared Hosting Installer · PHP + MySQL</small>
     <h1>NexGen ISP Platform Setup Wizard</h1>
-    <p style="margin:0;color:#cbd5e1;font-size:13px">Checks PHP extensions &amp; permissions, connects your MySQL database, imports schema, and creates your Super Admin account.</p>
+    <p style="margin:0;color:#cbd5e1;font-size:13px">Checks PHP extensions &amp; permissions, connects your MySQL database, imports schema &amp; starter data, and creates your Super Admin account.</p>
   </div>
 
   <?php if ($success): ?>
     <div class="done">
-      <h2 style="margin-top:0">Installation Complete &amp; Locked</h2>
-      <p style="font-size:14px">Your MySQL database schema is imported, <code>config.php</code> has been saved, and <code>storage/install.lock</code> prevents re-running this wizard.</p>
-      <p style="font-size:13px"><strong>Important:</strong> Delete <code>public_html/install.php</code> from Hostinger File Manager now.</p>
+      <h2 style="margin-top:0">Installation Complete &amp; Locked!</h2>
+      <p style="font-size:14px">Executed <strong><?= (int) $importedStatements ?></strong> SQL statements, saved <code>config.php</code>, created Super Admin <strong><?= h(strtolower($form['admin_email'])) ?></strong>, and locked this wizard with <code>storage/install.lock</code>.</p>
+      <p style="font-size:13px"><strong>Security step:</strong> Delete <code>public_html/install.php</code> from Hostinger File Manager now.</p>
       <a class="btn" href="/">Open Website</a>
       <a class="btn" style="background:#d97706;margin-left:8px" href="/admin">Open Super Admin</a>
     </div>
@@ -285,6 +371,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div style="grid-column:1/-1"><label>Database Password</label><input type="password" name="db_pass" value=""></div>
       </div>
 
+      <?php if (is_file($seedFile)): ?>
+      <label style="display:flex;align-items:center;gap:8px;margin-bottom:18px;font-weight:500;cursor:pointer">
+        <input type="checkbox" name="import_seed" value="1" <?= $form['import_seed'] === '1' ? 'checked' : '' ?>>
+        Import current branches, packages, coverage areas &amp; Website CMS (<code>database/seed.sql</code>)
+      </label>
+      <?php endif; ?>
+
       <h2>3. Central HQ Super Admin Account</h2>
       <div class="grid" style="margin-bottom:14px">
         <div><label>Admin Name</label><input name="admin_name" required value="<?= h($form['admin_name']) ?>"></div>
@@ -298,7 +391,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div><label>Google AdSense Client ID</label><input name="adsense_client_id" value="<?= h($form['adsense_client_id']) ?>"></div>
       </div>
 
-      <button class="btn" type="submit" <?= $allRequiredOk ? '' : 'disabled' ?>>Install Database &amp; Lock Wizard</button>
+      <button class="btn" type="submit" <?= $allRequiredOk ? '' : 'disabled' ?>>Install Database &amp; Launch Website</button>
     </form>
   <?php endif; ?>
 </div>

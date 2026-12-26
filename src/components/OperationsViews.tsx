@@ -2,25 +2,34 @@ import React, { useState } from 'react';
 import {
   CheckSquare,
   Clock,
+  MapPin,
   MessageSquare,
+  Pencil,
   Plus,
   Search,
   Send,
   Square,
+  Trash2,
   UserCheck,
   UserPlus,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
-import { formatCurrencyPKR, hasPermission } from '../shared/ispRules';
+import {
+  formatCurrencyPKR,
+  hasPermission,
+  resolveCustomerConnectionState,
+} from '../shared/ispRules';
 import { COMPLAINT_STATUS_OPTIONS, getComplaintStatusMeta } from '../shared/ncr';
 import type {
   Branch,
   Complaint,
   ComplaintMessage,
+  ConnectionPhase,
   ConnectionType,
   CoverageArea,
   CoverageStatus,
   Customer,
+  CustomerStatus,
   LeadSource,
   Package,
   Project,
@@ -51,6 +60,17 @@ export const CustomersView: React.FC<{
     packageId: packages[0]?.id ?? 1,
     connectionType: 'PPPoE' as ConnectionType,
     billingDay: 1,
+  });
+  const [editingCustomerId, setEditingCustomerId] = useState<number | null>(null);
+  const [editCustomer, setEditCustomer] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    cnic: '',
+    address: '',
+    packageId: packages[0]?.id ?? 1,
+    connectionPhase: 'requested' as ConnectionPhase,
+    status: 'pending' as CustomerStatus,
   });
   const [error, setError] = useState<string | null>(null);
 
@@ -95,11 +115,55 @@ export const CustomersView: React.FC<{
       `/api/customers/${cust.id}`,
       {
         method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({
+          status: nextStatus,
+          connectionPhase: nextStatus === 'active' ? 'active' : cust.connectionPhase,
+        }),
       },
       activeUser.id
     );
     await onRefresh();
+  };
+
+  const openEditCustomer = (c: Customer) => {
+    setEditingCustomerId(c.id);
+    setEditCustomer({
+      name: c.name,
+      email: c.email,
+      phone: c.phone,
+      cnic: c.cnic || '',
+      address: c.address,
+      packageId: c.packageId,
+      connectionPhase:
+        c.connectionPhase ?? (c.status === 'active' ? 'active' : 'requested'),
+      status: c.status,
+    });
+  };
+
+  const handleSaveEditCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCustomerId) return;
+    setError(null);
+    try {
+      await apiRequest(`/api/customers/${editingCustomerId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(editCustomer),
+      });
+      setEditingCustomerId(null);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update customer.');
+    }
+  };
+
+  const handleDeleteCustomer = async (c: Customer) => {
+    setError(null);
+    try {
+      await apiRequest(`/api/customers/${c.id}`, { method: 'DELETE' });
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete customer.');
+    }
   };
 
   return (
@@ -273,6 +337,111 @@ export const CustomersView: React.FC<{
         </form>
       )}
 
+      {editingCustomerId !== null && (
+        <form
+          onSubmit={handleSaveEditCustomer}
+          className="bg-amber-50/70 border border-amber-300 rounded-xl p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-sm font-bold text-slate-900">
+              Edit Subscriber #{editingCustomerId}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setEditingCustomerId(null)}
+              className="text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <input
+              required
+              value={editCustomer.name}
+              onChange={(e) => setEditCustomer({ ...editCustomer, name: e.target.value })}
+              placeholder="Full Name"
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+            />
+            <input
+              required
+              value={editCustomer.phone}
+              onChange={(e) => setEditCustomer({ ...editCustomer, phone: e.target.value })}
+              placeholder="Phone"
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+            />
+            <input
+              required
+              type="email"
+              value={editCustomer.email}
+              onChange={(e) => setEditCustomer({ ...editCustomer, email: e.target.value })}
+              placeholder="Email"
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+            />
+            <input
+              value={editCustomer.cnic}
+              onChange={(e) => setEditCustomer({ ...editCustomer, cnic: e.target.value })}
+              placeholder="CNIC"
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+            />
+            <select
+              value={editCustomer.packageId}
+              onChange={(e) =>
+                setEditCustomer({ ...editCustomer, packageId: Number(e.target.value) })
+              }
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+            >
+              {packages.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={editCustomer.connectionPhase}
+              onChange={(e) =>
+                setEditCustomer({
+                  ...editCustomer,
+                  connectionPhase: e.target.value as ConnectionPhase,
+                })
+              }
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+            >
+              <option value="requested">Phase: Requested</option>
+              <option value="in_process">Phase: In Process</option>
+              <option value="active">Phase: Active</option>
+            </select>
+            <select
+              value={editCustomer.status}
+              onChange={(e) =>
+                setEditCustomer({ ...editCustomer, status: e.target.value as CustomerStatus })
+              }
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+            >
+              <option value="pending">Status: Pending</option>
+              <option value="active">Status: Active</option>
+              <option value="suspended">Status: Suspended</option>
+              <option value="terminated">Status: Terminated</option>
+            </select>
+            <input
+              required
+              value={editCustomer.address}
+              onChange={(e) => setEditCustomer({ ...editCustomer, address: e.target.value })}
+              placeholder="Address"
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+            />
+          </div>
+          {error && <p className="text-xs text-red-700">{error}</p>}
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
+            >
+              Save Subscriber
+            </button>
+          </div>
+        </form>
+      )}
+
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
@@ -315,28 +484,47 @@ export const CustomersView: React.FC<{
                       {c.radiusExpiry}
                     </td>
                     <td className="py-3 px-4 text-xs font-semibold">
-                      <span
-                        className={
-                          c.status === 'active'
-                            ? 'text-emerald-700'
-                            : c.status === 'suspended'
-                              ? 'text-red-700'
-                              : 'text-amber-700'
-                        }
-                      >
-                        {c.status.toUpperCase()}
-                      </span>
+                      {(() => {
+                        const state = resolveCustomerConnectionState(c, [], []);
+                        return (
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded border text-[11px] font-semibold whitespace-nowrap ${state.badgeClass}`}
+                          >
+                            {state.label}
+                          </span>
+                        );
+                      })()}
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      {canSuspend && c.status !== 'pending' && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStatus(c)}
-                          className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
-                        >
-                          {c.status === 'active' ? 'Suspend' : 'Activate'}
-                        </button>
-                      )}
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => openEditCustomer(c)}
+                            className="px-2 py-1 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Pencil className="w-3 h-3" /> Edit
+                          </button>
+                        )}
+                        {canSuspend && c.status !== 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStatus(c)}
+                            className="px-2.5 py-1 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                          >
+                            {c.status === 'active' ? 'Suspend' : 'Activate'}
+                          </button>
+                        )}
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomer(c)}
+                            className="px-2 py-1 text-xs font-medium text-red-700 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -932,7 +1120,61 @@ export const ProjectsAndCoverageView: React.FC<{
     city: '',
     status: 'active' as CoverageStatus,
     householdsCovered: 250,
+    latitude: 0,
+    longitude: 0,
   });
+  const [editingAreaId, setEditingAreaId] = useState<number | null>(null);
+  const [editArea, setEditArea] = useState({
+    areaName: '',
+    city: '',
+    status: 'active' as CoverageStatus,
+    householdsCovered: 250,
+    latitude: 0,
+    longitude: 0,
+  });
+  const [placeQuery, setPlaceQuery] = useState('');
+  const [placeResults, setPlaceResults] = useState<
+    Array<{ display_name: string; lat: string; lon: string; name?: string; address?: { city?: string; town?: string; village?: string; county?: string } }>
+  >([]);
+  const [searchingPlace, setSearchingPlace] = useState(false);
+
+  const handleSearchPlace = async () => {
+    const q = placeQuery.trim();
+    if (!q) return;
+    setSearchingPlace(true);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&countrycodes=pk&q=${encodeURIComponent(q)}`
+      );
+      if (res.ok) {
+        const json = await res.json();
+        setPlaceResults(Array.isArray(json) ? json : []);
+      }
+    } catch {
+      setPlaceResults([]);
+    } finally {
+      setSearchingPlace(false);
+    }
+  };
+
+  const applyPlaceResult = (place: (typeof placeResults)[number]) => {
+    const areaName = place.name || place.display_name.split(',')[0]?.trim() || placeQuery;
+    const city =
+      place.address?.city ||
+      place.address?.town ||
+      place.address?.village ||
+      place.address?.county ||
+      areaForm.city;
+    const lat = Number.parseFloat(place.lat) || 0;
+    const lon = Number.parseFloat(place.lon) || 0;
+    if (editingAreaId !== null) {
+      setEditArea((prev) => ({ ...prev, areaName, city, latitude: lat, longitude: lon }));
+    } else {
+      setAreaForm((prev) => ({ ...prev, areaName, city, latitude: lat, longitude: lon }));
+    }
+    setPlaceResults([]);
+    setPlaceQuery('');
+  };
 
   const handleToggleTask = async (projectId: number, taskId: number, done: boolean) => {
     await apiRequest(
@@ -956,7 +1198,23 @@ export const ProjectsAndCoverageView: React.FC<{
       },
       activeUser.id
     );
-    setAreaForm({ ...areaForm, areaName: '', city: '' });
+    setAreaForm({ ...areaForm, areaName: '', city: '', latitude: 0, longitude: 0 });
+    await onRefresh();
+  };
+
+  const handleSaveArea = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAreaId) return;
+    await apiRequest(`/api/coverage/${editingAreaId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(editArea),
+    });
+    setEditingAreaId(null);
+    await onRefresh();
+  };
+
+  const handleDeleteArea = async (id: number) => {
+    await apiRequest(`/api/coverage/${id}`, { method: 'DELETE' });
     await onRefresh();
   };
 
@@ -1015,10 +1273,59 @@ export const ProjectsAndCoverageView: React.FC<{
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-        <h3 className="font-display text-base font-semibold text-slate-900">
-          Coverage Areas Registry
-        </h3>
-        <form onSubmit={handleAddArea} className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-slate-900">
+              Coverage Areas Registry
+            </h3>
+            <p className="text-xs text-slate-500">
+              Search any Pakistani locality to auto-fill coordinates, or edit/remove existing zones.
+            </p>
+          </div>
+          <div className="relative flex items-center gap-2">
+            <MapPin className="w-4 h-4 text-blue-700 shrink-0" />
+            <input
+              type="text"
+              value={placeQuery}
+              onChange={(e) => setPlaceQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleSearchPlace();
+                }
+              }}
+              placeholder="Search place (e.g. Satellite Town Sargodha)"
+              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg w-60"
+            />
+            <button
+              type="button"
+              onClick={() => void handleSearchPlace()}
+              disabled={searchingPlace}
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              {searchingPlace ? 'Searching...' : 'Lookup'}
+            </button>
+            {placeResults.length > 0 && (
+              <div className="absolute right-0 top-9 z-20 w-80 bg-white border border-slate-300 rounded-xl shadow-lg divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                {placeResults.map((pr, idx) => (
+                  <button
+                    key={`${pr.lat}-${pr.lon}-${idx}`}
+                    type="button"
+                    onClick={() => applyPlaceResult(pr)}
+                    className="w-full text-left px-3 py-2 text-xs hover:bg-blue-50 cursor-pointer"
+                  >
+                    <div className="font-semibold text-slate-900 truncate">
+                      {pr.name || pr.display_name.split(',')[0]}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">{pr.display_name}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <form onSubmit={handleAddArea} className="grid grid-cols-1 sm:grid-cols-6 gap-3">
           <input
             required
             value={areaForm.areaName}
@@ -1032,6 +1339,14 @@ export const ProjectsAndCoverageView: React.FC<{
             onChange={(e) => setAreaForm({ ...areaForm, city: e.target.value })}
             placeholder="City"
             className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+          />
+          <input
+            type="number"
+            min={0}
+            value={areaForm.householdsCovered}
+            onChange={(e) => setAreaForm({ ...areaForm, householdsCovered: Number(e.target.value) })}
+            placeholder="Premises"
+            className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
           />
           <select
             value={areaForm.status}
@@ -1048,9 +1363,56 @@ export const ProjectsAndCoverageView: React.FC<{
             type="submit"
             className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
           >
-            Add Coverage Zone
+            Add Zone
           </button>
         </form>
+
+        {editingAreaId !== null && (
+          <form
+            onSubmit={handleSaveArea}
+            className="bg-amber-50/70 border border-amber-300 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end"
+          >
+            <input
+              required
+              value={editArea.areaName}
+              onChange={(e) => setEditArea({ ...editArea, areaName: e.target.value })}
+              placeholder="Area Name"
+              className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg sm:col-span-2"
+            />
+            <input
+              required
+              value={editArea.city}
+              onChange={(e) => setEditArea({ ...editArea, city: e.target.value })}
+              placeholder="City"
+              className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+            />
+            <input
+              type="number"
+              min={0}
+              value={editArea.householdsCovered}
+              onChange={(e) => setEditArea({ ...editArea, householdsCovered: Number(e.target.value) })}
+              className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+            />
+            <select
+              value={editArea.status}
+              onChange={(e) => setEditArea({ ...editArea, status: e.target.value as CoverageStatus })}
+              className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+            >
+              <option value="active">Active</option>
+              <option value="under_construction">Under Construction</option>
+              <option value="planned">Planned</option>
+            </select>
+            <div className="flex gap-1.5">
+              <button type="submit" className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer">
+                Save
+              </button>
+              <button type="button" onClick={() => setEditingAreaId(null)} className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white cursor-pointer">
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
@@ -1060,6 +1422,7 @@ export const ProjectsAndCoverageView: React.FC<{
                 <th className="py-2.5 px-4">Branch</th>
                 <th className="py-2.5 px-4">Status</th>
                 <th className="py-2.5 px-4 text-right">Premises</th>
+                <th className="py-2.5 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -1075,6 +1438,34 @@ export const ProjectsAndCoverageView: React.FC<{
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                     {a.householdsCovered.toLocaleString()}
+                  </td>
+                  <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingAreaId(a.id);
+                          setEditArea({
+                            areaName: a.areaName,
+                            city: a.city,
+                            status: a.status,
+                            householdsCovered: a.householdsCovered,
+                            latitude: a.latitude ?? 0,
+                            longitude: a.longitude ?? 0,
+                          });
+                        }}
+                        className="px-2 py-1 text-xs border border-slate-200 rounded hover:bg-slate-100 cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteArea(a.id)}
+                        className="px-2 py-1 text-xs text-red-700 border border-red-200 rounded hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

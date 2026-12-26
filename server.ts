@@ -15,6 +15,7 @@ import {
   getDefaultPortsForVendor,
   hasPermission,
   isBranchModuleEnabled,
+  isSafeRasterImageDataUrl,
   resolveBranchActiveNas,
   sanitizeBranchModules,
   scopeByBranch,
@@ -57,6 +58,7 @@ import {
 } from './server/installService.ts';
 import {
   HOSTINGER_FILE_MANIFEST,
+  buildCompleteHostingerZip,
   buildMySqlSeedSql,
   readHostingerFile,
 } from './server/hostingerExport.ts';
@@ -65,8 +67,10 @@ import type {
   BranchModuleKey,
   ComplaintPriority,
   ComplaintStatus,
+  ConnectionPhase,
   ConnectionType,
   CoverageStatus,
+  CustomerStatus,
   ExpenseCategory,
   LeadSource,
   LeadStatus,
@@ -567,6 +571,28 @@ async function startServer() {
     res.send(sql);
   });
 
+  app.get('/api/install/download-hostinger-zip', (req, res) => {
+    if (!canAccessInstallWizard(req)) {
+      return res.status(403).json({
+        error: 'Sign in as Super Admin to download the complete Hostinger ZIP package.',
+      });
+    }
+    try {
+      const zipBuffer = buildCompleteHostingerZip(readDb());
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="nexgentele-hostinger-php-mysql-complete.zip"'
+      );
+      res.setHeader('Content-Length', String(zipBuffer.length));
+      res.send(zipBuffer);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to build ZIP archive.',
+      });
+    }
+  });
+
   app.post('/api/install/test-db', async (req, res) => {
     if (!canAccessInstallWizard(req)) {
       return res.status(403).json({
@@ -757,13 +783,16 @@ async function startServer() {
 
     const db = readDb();
     let targetBranchId: number | null = null;
-    if (targetPortal === 'branch') {
-      const code = String(branchCode || '').trim().toUpperCase();
-      const targetBranch = db.branches.find((b) => b.code.toUpperCase() === code && b.isActive);
-      if (!targetBranch) {
+    const requestedBranchCode = String(branchCode || '').trim().toUpperCase();
+    if (targetPortal === 'branch' && requestedBranchCode) {
+      const targetBranch = db.branches.find(
+        (b) => b.code.toUpperCase() === requestedBranchCode && b.isActive
+      );
+      if (targetBranch) {
+        targetBranchId = targetBranch.id;
+      } else if (targetEntry === 'branch') {
         return res.status(404).json({ error: 'Selected branch portal does not exist or is inactive.' });
       }
-      targetBranchId = targetBranch.id;
     }
 
     const user = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
@@ -782,6 +811,21 @@ async function startServer() {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
+    // For /manager and /staff logins without an explicit branch selector, identify branch from user record
+    if (targetPortal === 'branch' && targetBranchId === null) {
+      if (user.role === 'super-admin') {
+        targetBranchId = db.branches.find((b) => b.isActive)?.id ?? db.branches[0]?.id ?? null;
+      } else if (user.branchId) {
+        const assignedBranch = db.branches.find((b) => b.id === user.branchId);
+        if (!assignedBranch || !assignedBranch.isActive) {
+          return res.status(403).json({
+            error: 'Your assigned branch is currently inactive. Contact Super Admin.',
+          });
+        }
+        targetBranchId = assignedBranch.id;
+      }
+    }
+
     const accessCheck = validatePortalAccess(user, targetPortal, targetBranchId, targetEntry);
     if (!accessCheck.allowed) {
       return res.status(403).json({ error: accessCheck.reason });
@@ -795,13 +839,20 @@ async function startServer() {
       portalBranchId: targetBranchId,
     });
 
+    const resolvedBranch = targetBranchId
+      ? db.branches.find((b) => b.id === targetBranchId)
+      : undefined;
+
     appendAudit(db, {
       branchId: targetBranchId ?? user.branchId,
       actorName: user.name,
       actorRole: user.role,
       action: 'PORTAL_LOGIN',
       entityType: 'portal',
-      entityId: targetPortal === 'branch' ? String(branchCode).toUpperCase() : targetPortal,
+      entityId:
+        targetPortal === 'branch'
+          ? resolvedBranch?.code ?? requestedBranchCode ?? 'BRANCH'
+          : targetPortal,
       details: `Authenticated via /${targetEntry || targetPortal} into ${targetPortal} portal`,
     });
     writeDb(db);
@@ -811,7 +862,95 @@ async function startServer() {
       user: sanitizeUser(user),
       portalType: targetPortal,
       portalBranchId: targetBranchId,
+      branchCode: resolvedBranch?.code ?? null,
     });
+  });
+
+  app.post('/api/auth/logout', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const db = readDb();
+    const user = db.users.find((u) => u.id === actor.userId);
+    if (!user) return res.status(401).json({ error: 'Account no longer exists.' });
+    res.json({
+      user: sanitizeUser(user),
+      portalType: actor.portalType,
+      portalBranchId: actor.portalBranchId,
+    });
+  });
+
+  // Self Profile Update (Super Admin, Manager, Staff, Customer)
+  app.patch('/api/profile', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const db = readDb();
+    const user = db.users.find((u) => u.id === actor.userId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const { name, email, phone, password, avatarDataUrl } = req.body ?? {};
+    if (name !== undefined) {
+      const cleanName = String(name).trim();
+      if (cleanName.length < 2) {
+        return res.status(400).json({ error: 'Name must be at least 2 characters.' });
+      }
+      user.name = cleanName;
+    }
+    if (email !== undefined) {
+      const cleanEmail = String(email).trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+      }
+      if (db.users.some((u) => u.id !== user.id && u.email.toLowerCase() === cleanEmail)) {
+        return res.status(409).json({ error: 'Another account already uses this email address.' });
+      }
+      user.email = cleanEmail;
+    }
+    if (phone !== undefined) {
+      user.phone = String(phone).trim();
+    }
+    if (password !== undefined && String(password).length > 0) {
+      if (String(password).length < 8) {
+        return res.status(400).json({ error: 'New password must be at least 8 characters.' });
+      }
+      user.passwordHash = hashPassword(String(password));
+      user.passwordConfigured = true;
+    }
+    if (avatarDataUrl !== undefined) {
+      if (!isSafeRasterImageDataUrl(avatarDataUrl)) {
+        return res.status(400).json({
+          error: 'Profile picture must be a valid PNG, JPG, WebP, or GIF image under 2.5 MB.',
+        });
+      }
+      user.avatarDataUrl = String(avatarDataUrl).trim();
+    }
+
+    if (user.customerId) {
+      const cust = db.customers.find((c) => c.id === user.customerId);
+      if (cust) {
+        cust.name = user.name;
+        cust.email = user.email;
+        cust.phone = user.phone;
+        if (avatarDataUrl !== undefined) {
+          cust.avatarDataUrl = user.avatarDataUrl;
+        }
+      }
+    }
+
+    appendAudit(db, {
+      branchId: user.branchId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'UPDATE_OWN_PROFILE',
+      entityType: 'user',
+      entityId: user.id,
+      details: `Updated profile details for ${user.email}`,
+    });
+    writeDb(db);
+    res.json({ user: sanitizeUser(user) });
   });
 
   // Full bootstrap scoped strictly to verified session token & portal boundary
@@ -1262,6 +1401,19 @@ async function startServer() {
       return res.status(400).json({ error: 'Selected branch is unavailable.' });
     }
 
+    const { avatarDataUrl, cnicFrontDataUrl, cnicBackDataUrl } = req.body ?? {};
+    for (const [label, val] of [
+      ['Profile picture', avatarDataUrl],
+      ['CNIC front image', cnicFrontDataUrl],
+      ['CNIC back image', cnicBackDataUrl],
+    ] as const) {
+      if (val !== undefined && !isSafeRasterImageDataUrl(val)) {
+        return res.status(400).json({
+          error: `${label} must be a valid PNG, JPG, WebP, or GIF image.`,
+        });
+      }
+    }
+
     customer.name = validation.data.name;
     customer.fatherName = validation.data.fatherName;
     customer.cnic = validation.data.cnic;
@@ -1272,10 +1424,14 @@ async function startServer() {
     customer.address = validation.data.address;
     customer.branchId = branch.id;
     customer.profileCompleted = true;
+    if (avatarDataUrl !== undefined) customer.avatarDataUrl = String(avatarDataUrl).trim();
+    if (cnicFrontDataUrl !== undefined) customer.cnicFrontDataUrl = String(cnicFrontDataUrl).trim();
+    if (cnicBackDataUrl !== undefined) customer.cnicBackDataUrl = String(cnicBackDataUrl).trim();
 
     user.name = validation.data.name;
     user.phone = validation.data.phone;
     user.branchId = branch.id;
+    if (avatarDataUrl !== undefined) user.avatarDataUrl = customer.avatarDataUrl;
 
     appendAudit(db, {
       branchId: branch.id,
@@ -1424,12 +1580,15 @@ async function startServer() {
     if (String(password).length < 8) {
       return res.status(400).json({ error: 'Password must be at least 8 characters.' });
     }
-    if (!['super-admin', 'branch-manager', 'sales-staff', 'technical-staff'].includes(targetRole)) {
+    if (!['super-admin', 'branch-manager', 'sales-staff', 'technical-staff', 'maintenance-staff'].includes(targetRole)) {
       return res.status(400).json({ error: 'Invalid staff role selected.' });
     }
-    if (scope.role !== 'super-admin' && !['sales-staff', 'technical-staff'].includes(targetRole)) {
+    if (
+      scope.role !== 'super-admin' &&
+      !['sales-staff', 'technical-staff', 'maintenance-staff'].includes(targetRole)
+    ) {
       return res.status(403).json({
-        error: 'Branch Managers can only create sales-staff or technical-staff in their own branch.',
+        error: 'Branch Managers can only create Sales, NOC Engineer, or Maintenance Staff in their own branch.',
       });
     }
 
@@ -1454,9 +1613,10 @@ async function startServer() {
       branchId: resolvedBranchId,
       role: targetRole,
       name: String(name).trim(),
-      email: String(email).trim(),
+      email: String(email).trim().toLowerCase(),
       phone: String(phone).trim(),
       passwordHash: hashPassword(String(password)),
+      passwordConfigured: true,
       isActive: true,
       approvalStatus: 'approved' as const,
       createdAt: new Date().toISOString(),
@@ -1473,6 +1633,128 @@ async function startServer() {
     });
     writeDb(db);
     res.status(201).json({ user: sanitizeUser(newUser) });
+  });
+
+  app.patch('/api/users/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'users.approve')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    if (!requireBranchModule(db, scope, 'users', res)) return;
+    const targetUser = db.users.find((u) => u.id === Number(req.params.id));
+    if (!targetUser) return res.status(404).json({ error: 'User not found.' });
+
+    const isAdmin = scope.role === 'super-admin';
+    if (!isAdmin) {
+      if (targetUser.branchId !== scope.branchId || targetUser.role === 'super-admin' || targetUser.role === 'branch-manager') {
+        if (targetUser.id !== actor.userId) {
+          return res.status(403).json({ error: 'Branch Managers can only edit staff inside their own branch.' });
+        }
+      }
+    }
+
+    const { name, email, phone, role, branchId, password, isActive, avatarDataUrl } = req.body ?? {};
+    if (name !== undefined) {
+      const cleanName = String(name).trim();
+      if (cleanName.length < 2) return res.status(400).json({ error: 'Name must be at least 2 characters.' });
+      targetUser.name = cleanName;
+    }
+    if (email !== undefined) {
+      const cleanEmail = String(email).trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({ error: 'Enter a valid email address.' });
+      }
+      if (db.users.some((u) => u.id !== targetUser.id && u.email.toLowerCase() === cleanEmail)) {
+        return res.status(409).json({ error: 'Another user already uses this email.' });
+      }
+      targetUser.email = cleanEmail;
+    }
+    if (phone !== undefined) targetUser.phone = String(phone).trim();
+    if (role !== undefined && targetUser.role !== 'customer') {
+      const nextRole = String(role) as UserRole;
+      const allowedRoles: UserRole[] = isAdmin
+        ? ['super-admin', 'branch-manager', 'sales-staff', 'technical-staff', 'maintenance-staff']
+        : ['sales-staff', 'technical-staff', 'maintenance-staff'];
+      if (!allowedRoles.includes(nextRole)) {
+        return res.status(403).json({ error: 'You are not allowed to assign this role.' });
+      }
+      targetUser.role = nextRole;
+    }
+    if (branchId !== undefined && isAdmin && targetUser.role !== 'super-admin') {
+      const nextBranchId = branchId ? Number(branchId) : null;
+      if (nextBranchId && !db.branches.some((b) => b.id === nextBranchId)) {
+        return res.status(400).json({ error: 'Selected branch not found.' });
+      }
+      targetUser.branchId = nextBranchId;
+    }
+    if (password !== undefined && String(password).length > 0) {
+      if (String(password).length < 8) {
+        return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+      }
+      targetUser.passwordHash = hashPassword(String(password));
+      targetUser.passwordConfigured = true;
+    }
+    if (typeof isActive === 'boolean' && targetUser.id !== actor.userId) {
+      targetUser.isActive = isActive;
+    }
+    if (avatarDataUrl !== undefined) {
+      if (!isSafeRasterImageDataUrl(avatarDataUrl)) {
+        return res.status(400).json({ error: 'Invalid profile image format.' });
+      }
+      targetUser.avatarDataUrl = String(avatarDataUrl).trim();
+    }
+
+    appendAudit(db, {
+      branchId: targetUser.branchId,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'UPDATE_PORTAL_USER',
+      entityType: 'user',
+      entityId: targetUser.id,
+      details: `Updated account ${targetUser.email} (${targetUser.role})`,
+    });
+    writeDb(db);
+    res.json({ user: sanitizeUser(targetUser) });
+  });
+
+  app.delete('/api/users/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'users.approve')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    if (!requireBranchModule(db, scope, 'users', res)) return;
+    const idx = db.users.findIndex((u) => u.id === Number(req.params.id));
+    if (idx === -1) return res.status(404).json({ error: 'User not found.' });
+    const targetUser = db.users[idx];
+    if (targetUser.id === actor.userId) {
+      return res.status(400).json({ error: 'You cannot delete your own active account.' });
+    }
+    if (scope.role !== 'super-admin') {
+      if (
+        targetUser.branchId !== scope.branchId ||
+        !['sales-staff', 'technical-staff', 'maintenance-staff', 'customer'].includes(targetUser.role)
+      ) {
+        return res.status(403).json({ error: 'Branch Managers can only delete staff in their own branch.' });
+      }
+    }
+    db.users.splice(idx, 1);
+    appendAudit(db, {
+      branchId: targetUser.branchId,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'DELETE_PORTAL_USER',
+      entityType: 'user',
+      entityId: targetUser.id,
+      details: `Deleted account ${targetUser.email} (${targetUser.role})`,
+    });
+    writeDb(db);
+    res.json({ ok: true, deletedId: targetUser.id });
   });
 
   app.patch('/api/users/:id/password', (req, res) => {
@@ -1500,6 +1782,7 @@ async function startServer() {
     }
 
     targetUser.passwordHash = hashPassword(String(password));
+    targetUser.passwordConfigured = true;
     appendAudit(db, {
       branchId: targetUser.branchId,
       actorName: actor.name,
@@ -1568,9 +1851,23 @@ async function startServer() {
       ? db.customers.find((c) => c.id === user.customerId)
       : undefined;
     if (customer) {
-      customer.status = 'active';
-      customer.kycVerified = true;
-      customer.radiusExpiry = computeRadiusExtensionDate(undefined, 30);
+      const profileComplete = isCustomerProfileComplete(customer);
+      const activateNow = Boolean(req.body?.activateNow) && profileComplete;
+      if (activateNow) {
+        customer.status = 'active';
+        customer.connectionPhase = 'active';
+        customer.kycVerified = true;
+        customer.radiusExpiry = computeRadiusExtensionDate(undefined, 30);
+      } else if (profileComplete) {
+        customer.status = 'pending';
+        customer.connectionPhase = 'in_process';
+        customer.kycVerified = true;
+      } else {
+        // Keep connection as requested until customer completes profile & CNIC upload
+        customer.status = 'pending';
+        customer.connectionPhase = 'requested';
+        customer.kycVerified = false;
+      }
       const branch = db.branches.find((b) => b.id === customer.branchId);
       const pkg = db.packages.find((p) => p.id === customer.packageId);
       if (branch) {
@@ -1581,7 +1878,9 @@ async function startServer() {
           direction: 'outbound',
           phoneNumber: customer.phone,
           messageType: 'welcome',
-          content: `Welcome to NexGen Telecom (${branch.name})! Your Customer ID is ${customer.customerCode}. Plan: ${pkg?.name ?? 'Fiber'}. RADIUS Username: ${customer.radiusUsername}.`,
+          content: activateNow
+            ? `Welcome to NexGen Telecom (${branch.name})! Your Customer ID is ${customer.customerCode}. Plan: ${pkg?.name ?? 'Fiber'}. RADIUS Username: ${customer.radiusUsername}.`
+            : `Welcome to NexGen Telecom (${branch.name})! Your portal access is approved (${customer.customerCode}). Status: ${profileComplete ? 'IN PROCESS (Installation)' : 'REQUESTED (Complete Profile & CNIC)'}.`,
           metaMessageId: `wamid.${Date.now()}`,
           status: 'sent',
           createdAt: new Date().toISOString(),
@@ -1592,7 +1891,9 @@ async function startServer() {
           customerId: customer.id,
           toEmail: customer.email,
           fromAddress: branch.smtp.fromAddress,
-          subject: `Welcome to NexGen Telecom — Account ${customer.customerCode} Activated`,
+          subject: activateNow
+            ? `Welcome to NexGen Telecom — Account ${customer.customerCode} Activated`
+            : `Portal Approved — Account ${customer.customerCode} (${profileComplete ? 'In Process' : 'Complete Profile'})`,
           template: 'welcome_customer',
           status: 'sent',
           createdAt: new Date().toISOString(),
@@ -1607,7 +1908,7 @@ async function startServer() {
       action: 'APPROVE_CUSTOMER_REGISTRATION',
       entityType: 'user',
       entityId: user.id,
-      details: `Approved ${user.name} (${customer?.customerCode ?? user.email})`,
+      details: `Approved ${user.name} (${customer?.customerCode ?? user.email}) -> phase=${customer?.connectionPhase ?? 'approved'}`,
     });
     writeDb(db);
     res.json({ user: sanitizeUser(user), customer });
@@ -1631,7 +1932,10 @@ async function startServer() {
     user.isActive = false;
     if (user.customerId) {
       const cust = db.customers.find((c) => c.id === user.customerId);
-      if (cust) cust.status = 'terminated';
+      if (cust) {
+        cust.status = 'terminated';
+        cust.connectionPhase = 'requested';
+      }
     }
     writeDb(db);
     res.json({ user: sanitizeUser(user) });
@@ -1645,14 +1949,17 @@ async function startServer() {
     if (!hasPermission(scope.role, 'branches.manage')) {
       return res.status(403).json({ error: 'Only Super Admin can create branches.' });
     }
-    const { name, code, city, address, phone, email } = req.body ?? {};
+    const { name, code, city, address, phone, email, servicesSummary, invoiceNotes, bankAccountsText } = req.body ?? {};
     if (!name || !code || !city || !address || !phone || !email) {
       return res.status(400).json({ error: 'All branch details are required.' });
     }
     const db = readDb();
-    const normalizedCode = String(code).trim().toUpperCase();
+    const normalizedCode = String(code).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (!normalizedCode) {
+      return res.status(400).json({ error: 'Branch code must contain letters or numbers.' });
+    }
     if (db.branches.some((b) => b.code.toUpperCase() === normalizedCode)) {
-      return res.status(409).json({ error: 'Branch code already exists.' });
+      return res.status(409).json({ error: `Branch code "${normalizedCode}" already exists.` });
     }
     const prefix = computeBranchPrefix(normalizedCode);
     const branch = {
@@ -1692,6 +1999,14 @@ async function startServer() {
       },
       socialLinks: {},
       allowedModules: sanitizeBranchModules(req.body?.allowedModules),
+      servicesSummary:
+        typeof servicesSummary === 'string' && servicesSummary.trim()
+          ? servicesSummary.trim()
+          : 'FTTH Fiber Broadband, Business Dedicated Internet, Local Support & Maintenance',
+      invoiceNotes:
+        typeof invoiceNotes === 'string' ? invoiceNotes.trim() : '',
+      bankAccountsText:
+        typeof bankAccountsText === 'string' ? bankAccountsText.trim() : '',
       isActive: true,
       createdAt: new Date().toISOString(),
     };
@@ -1723,7 +2038,30 @@ async function startServer() {
     if (scope.role !== 'super-admin' && scope.branchId !== branch.id) {
       return res.status(403).json({ error: 'Branch isolation violation' });
     }
-    const { smtp, whatsapp, paymentGateway, socialLinks, isActive, allowedModules } = req.body ?? {};
+    const {
+      name,
+      city,
+      address,
+      phone,
+      email,
+      servicesSummary,
+      invoiceNotes,
+      bankAccountsText,
+      smtp,
+      whatsapp,
+      paymentGateway,
+      socialLinks,
+      isActive,
+      allowedModules,
+    } = req.body ?? {};
+    if (typeof name === 'string' && name.trim()) branch.name = name.trim();
+    if (typeof city === 'string' && city.trim()) branch.city = city.trim();
+    if (typeof address === 'string' && address.trim()) branch.address = address.trim();
+    if (typeof phone === 'string' && phone.trim()) branch.phone = phone.trim();
+    if (typeof email === 'string' && email.trim()) branch.email = email.trim();
+    if (typeof servicesSummary === 'string') branch.servicesSummary = servicesSummary.trim();
+    if (typeof invoiceNotes === 'string') branch.invoiceNotes = invoiceNotes.trim();
+    if (typeof bankAccountsText === 'string') branch.bankAccountsText = bankAccountsText.trim();
     if (smtp) branch.smtp = { ...branch.smtp, ...smtp };
     if (whatsapp) branch.whatsapp = { ...branch.whatsapp, ...whatsapp };
     if (paymentGateway) branch.paymentGateway = { ...branch.paymentGateway, ...paymentGateway };
@@ -1744,10 +2082,38 @@ async function startServer() {
       action: 'UPDATE_BRANCH_CONFIG',
       entityType: 'branch',
       entityId: branch.prefix,
-      details: `Updated SMTP/WhatsApp/Gateway configuration for ${branch.name}`,
+      details: `Updated details, invoice credentials & gateways for ${branch.name}`,
     });
     writeDb(db);
     res.json(branch);
+  });
+
+  app.delete('/api/branches/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin') {
+      return res.status(403).json({ error: 'Only Super Admin can delete branches.' });
+    }
+    const db = readDb();
+    if (db.branches.length <= 1) {
+      return res.status(400).json({ error: 'Cannot delete the last remaining branch.' });
+    }
+    const idx = db.branches.findIndex((b) => b.id === Number(req.params.id));
+    if (idx === -1) return res.status(404).json({ error: 'Branch not found.' });
+    const removed = db.branches[idx];
+    db.branches.splice(idx, 1);
+    appendAudit(db, {
+      branchId: null,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'DELETE_BRANCH',
+      entityType: 'branch',
+      entityId: removed.prefix,
+      details: `Deleted branch ${removed.name}`,
+    });
+    writeDb(db);
+    res.json({ ok: true, deletedId: removed.id });
   });
 
   // Super Admin Command: Allow / Revoke Operational Modules for Each Branch
@@ -1837,9 +2203,11 @@ async function startServer() {
       connectionType: (connectionType || 'PPPoE') as ConnectionType,
       radiusUsername: `${branch.code.toLowerCase()}_${slug}_${id}`,
       status: scope.role === 'sales-staff' ? ('pending' as const) : ('active' as const),
+      connectionPhase: (scope.role === 'sales-staff' ? 'requested' : 'active') as ConnectionPhase,
       billingDay: Math.min(28, Math.max(1, Number(billingDay) || 1)),
       radiusExpiry: computeRadiusExtensionDate(undefined, 30),
       kycVerified: scope.role !== 'sales-staff',
+      profileCompleted: true,
       createdAt: new Date().toISOString(),
     };
 
@@ -1890,16 +2258,65 @@ async function startServer() {
     if (scope.role !== 'super-admin' && scope.branchId !== customer.branchId) {
       return res.status(403).json({ error: 'Branch isolation violation' });
     }
-    const { status, packageId } = req.body ?? {};
+    const {
+      name,
+      email,
+      phone,
+      cnic,
+      address,
+      areaId,
+      packageId,
+      connectionType,
+      status,
+      connectionPhase,
+      billingDay,
+      kycVerified,
+      profileCompleted,
+      fatherName,
+      city,
+      province,
+      postalCode,
+    } = req.body ?? {};
+
+    if (typeof name === 'string' && name.trim()) customer.name = name.trim();
+    if (typeof email === 'string' && email.trim()) customer.email = email.trim();
+    if (typeof phone === 'string') customer.phone = phone.trim();
+    if (typeof cnic === 'string') customer.cnic = cnic.trim();
+    if (typeof address === 'string') customer.address = address.trim();
+    if (areaId !== undefined) customer.areaId = areaId ? Number(areaId) : null;
+    if (connectionType) customer.connectionType = connectionType as ConnectionType;
+    if (billingDay !== undefined) customer.billingDay = Math.min(28, Math.max(1, Number(billingDay) || 1));
+    if (typeof kycVerified === 'boolean') customer.kycVerified = kycVerified;
+    if (typeof profileCompleted === 'boolean') customer.profileCompleted = profileCompleted;
+    if (typeof fatherName === 'string') customer.fatherName = fatherName.trim();
+    if (typeof city === 'string') customer.city = city.trim();
+    if (typeof province === 'string') customer.province = province.trim();
+    if (typeof postalCode === 'string') customer.postalCode = postalCode.trim();
+
     let coaNotice = '';
-    if (status) {
-      customer.status = status;
+    if (connectionPhase && ['requested', 'in_process', 'active'].includes(String(connectionPhase))) {
+      customer.connectionPhase = connectionPhase as ConnectionPhase;
+      if (connectionPhase === 'active' && customer.status !== 'suspended' && customer.status !== 'terminated') {
+        customer.status = 'active';
+      } else if (connectionPhase !== 'active' && customer.status === 'active') {
+        customer.status = 'pending';
+      }
+    }
+    if (status && ['active', 'suspended', 'pending', 'terminated'].includes(String(status))) {
+      customer.status = status as CustomerStatus;
+      if (status === 'active' && !connectionPhase) {
+        customer.connectionPhase = 'active';
+      }
+      if (status === 'pending' && !connectionPhase) {
+        customer.connectionPhase = customer.connectionPhase === 'in_process' ? 'in_process' : 'requested';
+      }
+      const isLiveActive = customer.status === 'active' && customer.connectionPhase !== 'requested' && customer.connectionPhase !== 'in_process';
       const session = db.radiusSessions.find((s) => s.customerId === customer.id);
       if (session) {
-        session.status = status === 'active' ? 'active' : 'closed';
-        session.sessionEnd = status === 'active' ? null : new Date().toISOString();
+        session.status = isLiveActive ? 'active' : 'closed';
+        session.sessionEnd = isLiveActive ? null : new Date().toISOString();
       }
-      const mode = status === 'active' ? 'recharge' : 'disconnect';
+      const mode = isLiveActive ? 'recharge' : 'disconnect';
       const targetNasList = resolveBranchActiveNas(
         db.radiusNasDevices ?? [],
         customer.branchId,
@@ -1910,7 +2327,7 @@ async function startServer() {
         for (const nas of targetNasList) {
           nas.lastCoaAt = now;
         }
-        coaNotice = `; ${status === 'active' ? 'CoA resume' : 'PoD disconnect'} dispatched to ${targetNasList.map((n) => `${n.nasIp}:${n.coaPort}`).join(', ')}`;
+        coaNotice = `; ${isLiveActive ? 'CoA resume' : 'PoD disconnect'} dispatched to ${targetNasList.map((n) => `${n.nasIp}:${n.coaPort}`).join(', ')}`;
       }
     }
     if (packageId) {
@@ -1923,10 +2340,41 @@ async function startServer() {
       action: 'UPDATE_CUSTOMER',
       entityType: 'customer',
       entityId: customer.customerCode,
-      details: `Updated status=${customer.status}, packageId=${customer.packageId}${coaNotice}`,
+      details: `Updated status=${customer.status}, phase=${customer.connectionPhase ?? customer.status}, packageId=${customer.packageId}${coaNotice}`,
     });
     writeDb(db);
     res.json(customer);
+  });
+
+  app.delete('/api/customers/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Only Super Admin or Branch Manager can delete customers.' });
+    }
+    const db = readDb();
+    if (!requireBranchModule(db, scope, 'customers', res)) return;
+    const idx = db.customers.findIndex((c) => c.id === Number(req.params.id));
+    if (idx === -1) return res.status(404).json({ error: 'Customer not found.' });
+    const removed = db.customers[idx];
+    if (scope.role !== 'super-admin' && removed.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    db.customers.splice(idx, 1);
+    db.users = db.users.filter((u) => u.customerId !== removed.id);
+    db.radiusSessions = db.radiusSessions.filter((s) => s.customerId !== removed.id);
+    appendAudit(db, {
+      branchId: removed.branchId,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'DELETE_CUSTOMER',
+      entityType: 'customer',
+      entityId: removed.customerCode,
+      details: `Deleted subscriber ${removed.name}`,
+    });
+    writeDb(db);
+    res.json({ ok: true, deletedId: removed.id });
   });
 
   // Packages CRUD
@@ -1999,6 +2447,7 @@ async function startServer() {
       return res.status(403).json({ error: 'Branch isolation violation' });
     }
     const {
+      branchId,
       name,
       speedMbps,
       dataCapGb,
@@ -2011,6 +2460,9 @@ async function startServer() {
       features,
       isActive,
     } = req.body ?? {};
+    if (branchId !== undefined && scope.role === 'super-admin') {
+      pkg.branchId = branchId ? Number(branchId) : null;
+    }
     if (name !== undefined) pkg.name = String(name).trim();
     if (speedMbps !== undefined) pkg.speedMbps = Number(speedMbps);
     if (dataCapGb !== undefined) pkg.dataCapGb = dataCapGb ? Number(dataCapGb) : null;
@@ -2034,6 +2486,26 @@ async function startServer() {
     if (typeof isActive === 'boolean') pkg.isActive = isActive;
     writeDb(db);
     res.json(pkg);
+  });
+
+  app.delete('/api/packages/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'packages.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    if (!requireBranchModule(db, scope, 'packages', res)) return;
+    const idx = db.packages.findIndex((p) => p.id === Number(req.params.id));
+    if (idx === -1) return res.status(404).json({ error: 'Package not found.' });
+    const pkg = db.packages[idx];
+    if (scope.role !== 'super-admin' && pkg.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    db.packages.splice(idx, 1);
+    writeDb(db);
+    res.json({ ok: true, deletedId: pkg.id });
   });
 
   // Invoices: single or bulk branch generation + Payment & RADIUS Auto-Recharge
@@ -2271,6 +2743,54 @@ async function startServer() {
     res.json({ invoice, customer, newExpiry, transactionId });
   });
 
+  app.patch('/api/invoices/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'invoices.create')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    if (!requireBranchModule(db, scope, 'invoices', res)) return;
+    const inv = db.invoices.find((i) => i.id === Number(req.params.id));
+    if (!inv) return res.status(404).json({ error: 'Invoice not found.' });
+    if (scope.role !== 'super-admin' && inv.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    const { billingMonth, amount, taxAmount, discountAmount, dueDate, status } = req.body ?? {};
+    if (typeof billingMonth === 'string' && billingMonth.trim()) inv.billingMonth = billingMonth.trim();
+    if (amount !== undefined) inv.amount = Math.max(0, Number(amount) || 0);
+    if (taxAmount !== undefined) inv.taxAmount = Math.max(0, Number(taxAmount) || 0);
+    if (discountAmount !== undefined) inv.discountAmount = Math.max(0, Number(discountAmount) || 0);
+    inv.totalAmount = Math.max(0, inv.amount + inv.taxAmount - inv.discountAmount);
+    if (typeof dueDate === 'string' && dueDate.trim()) inv.dueDate = dueDate.trim();
+    if (status && ['draft', 'issued', 'paid', 'partially_paid', 'overdue', 'void'].includes(String(status))) {
+      inv.status = status;
+    }
+    writeDb(db);
+    res.json(inv);
+  });
+
+  app.delete('/api/invoices/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    if (!requireBranchModule(db, scope, 'invoices', res)) return;
+    const idx = db.invoices.findIndex((i) => i.id === Number(req.params.id));
+    if (idx === -1) return res.status(404).json({ error: 'Invoice not found.' });
+    const removed = db.invoices[idx];
+    if (scope.role !== 'super-admin' && removed.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    db.invoices.splice(idx, 1);
+    writeDb(db);
+    res.json({ ok: true, deletedId: removed.id });
+  });
+
   // Expenses
   app.post('/api/expenses', (req, res) => {
     const actor = requireAuth(req, res);
@@ -2300,6 +2820,49 @@ async function startServer() {
     db.expenses.unshift(expense);
     writeDb(db);
     res.status(201).json(expense);
+  });
+
+  app.patch('/api/expenses/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'expenses.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    if (!requireBranchModule(db, scope, 'expenses', res)) return;
+    const exp = db.expenses.find((e) => e.id === Number(req.params.id));
+    if (!exp) return res.status(404).json({ error: 'Expense not found.' });
+    if (scope.role !== 'super-admin' && exp.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    const { category, description, amount, expenseDate } = req.body ?? {};
+    if (category) exp.category = category as ExpenseCategory;
+    if (typeof description === 'string' && description.trim()) exp.description = description.trim();
+    if (amount !== undefined) exp.amount = Math.max(1, Number(amount));
+    if (typeof expenseDate === 'string' && expenseDate.trim()) exp.expenseDate = expenseDate.trim();
+    writeDb(db);
+    res.json(exp);
+  });
+
+  app.delete('/api/expenses/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    if (!requireBranchModule(db, scope, 'expenses', res)) return;
+    const idx = db.expenses.findIndex((e) => e.id === Number(req.params.id));
+    if (idx === -1) return res.status(404).json({ error: 'Expense not found.' });
+    const removed = db.expenses[idx];
+    if (scope.role !== 'super-admin' && removed.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    db.expenses.splice(idx, 1);
+    writeDb(db);
+    res.json({ ok: true, deletedId: removed.id });
   });
 
   // Inventory
@@ -2373,7 +2936,7 @@ async function startServer() {
     if (!hasPermission(scope.role, 'projects.manage')) {
       return res.status(403).json({ error: 'Forbidden' });
     }
-    const { branchId, areaName, city, status, estimatedCompletion, householdsCovered } =
+    const { branchId, areaName, city, status, estimatedCompletion, householdsCovered, latitude, longitude } =
       req.body ?? {};
     if (!areaName || !city) {
       return res.status(400).json({ error: 'Area name and city are required.' });
@@ -2390,10 +2953,62 @@ async function startServer() {
       status: (status || 'active') as CoverageStatus,
       estimatedCompletion: estimatedCompletion || null,
       householdsCovered: Number(householdsCovered) || 0,
+      ...(latitude !== undefined && latitude !== '' ? { latitude: Number(latitude) } : {}),
+      ...(longitude !== undefined && longitude !== '' ? { longitude: Number(longitude) } : {}),
     };
     db.coverageAreas.push(area);
     writeDb(db);
     res.status(201).json(area);
+  });
+
+  app.patch('/api/coverage/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'projects.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    if (!requireBranchModule(db, scope, 'projects', res)) return;
+    const area = db.coverageAreas.find((a) => a.id === Number(req.params.id));
+    if (!area) return res.status(404).json({ error: 'Coverage area not found.' });
+    if (scope.role !== 'super-admin' && area.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    const { branchId, areaName, city, status, estimatedCompletion, householdsCovered, latitude, longitude } =
+      req.body ?? {};
+    if (branchId !== undefined && scope.role === 'super-admin') area.branchId = Number(branchId);
+    if (typeof areaName === 'string' && areaName.trim()) area.areaName = areaName.trim();
+    if (typeof city === 'string' && city.trim()) area.city = city.trim();
+    if (status && ['active', 'planned', 'under_construction'].includes(String(status))) {
+      area.status = status as CoverageStatus;
+    }
+    if (estimatedCompletion !== undefined) area.estimatedCompletion = estimatedCompletion || null;
+    if (householdsCovered !== undefined) area.householdsCovered = Math.max(0, Number(householdsCovered) || 0);
+    if (latitude !== undefined) area.latitude = latitude === '' || latitude === null ? undefined : Number(latitude);
+    if (longitude !== undefined) area.longitude = longitude === '' || longitude === null ? undefined : Number(longitude);
+    writeDb(db);
+    res.json(area);
+  });
+
+  app.delete('/api/coverage/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'projects.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    if (!requireBranchModule(db, scope, 'projects', res)) return;
+    const idx = db.coverageAreas.findIndex((a) => a.id === Number(req.params.id));
+    if (idx === -1) return res.status(404).json({ error: 'Coverage area not found.' });
+    const removed = db.coverageAreas[idx];
+    if (scope.role !== 'super-admin' && removed.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    db.coverageAreas.splice(idx, 1);
+    writeDb(db);
+    res.json({ ok: true, deletedId: removed.id });
   });
 
   // Complaints & In-App Chat

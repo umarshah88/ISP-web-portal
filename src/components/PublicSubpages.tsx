@@ -28,7 +28,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
-import { formatCurrencyPKR } from '../shared/ispRules';
+import { filterPackagesForBranch, formatCurrencyPKR } from '../shared/ispRules';
 import type { PublicPageSlug } from '../shared/publicRoutes';
 import { getDefaultPackageMeta, sanitizeSafeUrl } from '../shared/siteCms';
 import type { Branch, CoverageArea, Package, SiteCmsConfig } from '../shared/types';
@@ -48,6 +48,7 @@ interface PublicSubpagesProps {
     areaNote?: string;
   };
   onNavigatePage: (slug: PublicPageSlug) => void;
+  onSelectBranchPage?: (branchCode: string) => void;
   onStartRegistration: (branchId: number | null, packageId?: number, areaNote?: string) => void;
   onEnterCustomerPortal: () => void;
   onRegistered: () => Promise<void>;
@@ -114,12 +115,14 @@ export const PublicSubpages: React.FC<PublicSubpagesProps> = ({
   coverageAreas,
   initialRegState,
   onNavigatePage,
+  onSelectBranchPage,
   onStartRegistration,
   onEnterCustomerPortal,
   onRegistered,
 }) => {
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [fieldImgFailed, setFieldImgFailed] = useState(false);
+  const [selectedPkgBranchId, setSelectedPkgBranchId] = useState<string>('all');
 
   const [regForm, setRegForm] = useState({
     name: '',
@@ -227,11 +230,22 @@ export const PublicSubpages: React.FC<PublicSubpagesProps> = ({
       pkg.category === 'business' ||
       (!pkg.category && !pkg.name.toLowerCase().includes('diamond'));
 
-    const domesticPackages = packages
-      .filter((p) => p.isActive !== false && isDomestic(p))
+    const chosenBranchId =
+      selectedPkgBranchId === 'all' ? null : Number(selectedPkgBranchId) || null;
+    const chosenBranch = chosenBranchId
+      ? branches.find((b) => b.id === chosenBranchId)
+      : undefined;
+    const { packages: scopedPkgs, usingGlobalFallback } = filterPackagesForBranch(
+      packages,
+      chosenBranchId,
+      { includeGlobalFallback: Boolean(chosenBranchId) }
+    );
+
+    const domesticPackages = scopedPkgs
+      .filter((p) => isDomestic(p))
       .sort((a, b) => a.speedMbps - b.speedMbps || a.price - b.price);
-    const businessPackages = packages
-      .filter((p) => p.isActive !== false && isBusiness(p))
+    const businessPackages = scopedPkgs
+      .filter((p) => isBusiness(p))
       .sort((a, b) => a.speedMbps - b.speedMbps || a.price - b.price);
 
     const renderCardTier = (
@@ -424,6 +438,46 @@ export const PublicSubpages: React.FC<PublicSubpagesProps> = ({
           onBackHome={() => onNavigatePage('home')}
         />
         <section className="mx-auto max-w-7xl px-6 py-12 space-y-12">
+          {/* Branch Package Filter */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="font-display text-base font-bold text-slate-900">
+                Select Branch to View Branch-Specific Packages
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {chosenBranch
+                  ? usingGlobalFallback
+                    ? `${chosenBranch.name} currently shows standard HQ plans.`
+                    : `Showing packages configured for ${chosenBranch.name} (${chosenBranch.city}).`
+                  : 'Showing all active NexGen packages across branches.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                aria-label="Filter Packages by Branch"
+                value={selectedPkgBranchId}
+                onChange={(e) => setSelectedPkgBranchId(e.target.value)}
+                className="px-3.5 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-900"
+              >
+                <option value="all">All Branches / HQ Plans</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={String(b.id)}>
+                    {b.name} — {b.city}
+                  </option>
+                ))}
+              </select>
+              {chosenBranch && onSelectBranchPage && (
+                <button
+                  type="button"
+                  onClick={() => onSelectBranchPage(chosenBranch.code)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer whitespace-nowrap"
+                >
+                  Open {chosenBranch.code} Page <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
           {renderCardTier(
             pCms.domesticHeading,
             pCms.domesticSubtitle,

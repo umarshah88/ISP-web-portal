@@ -3,6 +3,7 @@ export type UserRole =
   | 'branch-manager'
   | 'sales-staff'
   | 'technical-staff'
+  | 'maintenance-staff'
   | 'customer';
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
@@ -10,6 +11,8 @@ export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 export type ConnectionType = 'PPPoE' | 'Hotspot' | 'Static';
 
 export type CustomerStatus = 'active' | 'suspended' | 'pending' | 'terminated';
+
+export type ConnectionPhase = 'requested' | 'in_process' | 'active';
 
 export type InvoiceStatus =
   | 'draft'
@@ -143,6 +146,9 @@ export interface Branch {
   paymentGateway: PaymentGatewayConfig;
   socialLinks: SocialLinks;
   allowedModules: BranchModuleKey[];
+  servicesSummary?: string;
+  invoiceNotes?: string;
+  bankAccountsText?: string;
   latitude?: number;
   longitude?: number;
   isActive: boolean;
@@ -162,6 +168,7 @@ export interface User {
   phone: string;
   passwordHash?: string;
   passwordConfigured?: boolean;
+  avatarDataUrl?: string;
   isActive: boolean;
   approvalStatus: ApprovalStatus;
   customerId?: number | null;
@@ -198,6 +205,7 @@ export interface Customer {
   connectionType: ConnectionType;
   radiusUsername: string;
   status: CustomerStatus;
+  connectionPhase?: ConnectionPhase;
   billingDay: number;
   radiusExpiry: string;
   kycVerified: boolean;
@@ -206,6 +214,9 @@ export interface Customer {
   province?: string;
   postalCode?: string;
   profileCompleted?: boolean;
+  avatarDataUrl?: string;
+  cnicFrontDataUrl?: string;
+  cnicBackDataUrl?: string;
   authProvider?: 'local' | 'google';
   googleUid?: string;
   createdAt: string;

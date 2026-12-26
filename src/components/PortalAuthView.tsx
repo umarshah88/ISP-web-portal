@@ -22,6 +22,7 @@ interface PortalAuthViewProps {
   onBackPublic: () => void;
   onGoRegister: () => void;
   onRefreshSiteData: () => Promise<void>;
+  externalError?: string | null;
 }
 
 export const PortalAuthView: React.FC<PortalAuthViewProps> = ({
@@ -34,6 +35,7 @@ export const PortalAuthView: React.FC<PortalAuthViewProps> = ({
   onBackPublic,
   onGoRegister,
   onRefreshSiteData,
+  externalError,
 }) => {
   const activeBranches = siteData.publicBranches;
   const selectedBranch: Branch | undefined =
@@ -58,7 +60,7 @@ export const PortalAuthView: React.FC<PortalAuthViewProps> = ({
     !siteData.authStatus.superAdminClaimed &&
     !siteData.authStatus.hasEnvAdminPasscode;
 
-  const isBranchSelectionPortal = selectedPortal === 'branch';
+  const isBranchSelectionPortal = selectedPortal === 'branch' && portalEntry === 'branch';
 
   const handleClaimAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,7 +101,9 @@ export const PortalAuthView: React.FC<PortalAuthViewProps> = ({
     setSubmitting(true);
     try {
       const branchCodeToSend =
-        selectedPortal === 'branch' ? selectedBranch?.code ?? selectedBranchCode : undefined;
+        selectedPortal === 'branch' && portalEntry === 'branch'
+          ? selectedBranch?.code ?? selectedBranchCode
+          : undefined;
       const session = await apiRequest<AuthSessionResponse>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
@@ -110,7 +114,7 @@ export const PortalAuthView: React.FC<PortalAuthViewProps> = ({
           branchCode: branchCodeToSend,
         }),
       });
-      onAuthenticated(session, branchCodeToSend || 'MAIN');
+      onAuthenticated(session, session.branchCode || branchCodeToSend || 'MAIN');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Authentication failed.');
     } finally {
@@ -147,19 +151,21 @@ export const PortalAuthView: React.FC<PortalAuthViewProps> = ({
     }
     if (portalEntry === 'manager') {
       return {
-        badge: `Branch Manager Console · /manager`,
-        title: `${selectedBranch?.name ?? 'Branch'} Manager Sign In`,
-        subtitle: `Sign in with approved Branch Manager credentials for ${selectedBranch?.name ?? 'your branch'} (${selectedBranch?.code ?? ''}).`,
-        cta: `Sign In as ${selectedBranch?.code ?? 'Branch'} Manager`,
+        badge: 'Branch Manager Console · /manager',
+        title: 'Branch Manager Sign In',
+        subtitle:
+          'Sign in with your registered email and password — your assigned branch will load automatically.',
+        cta: 'Sign In to Manager Dashboard',
         icon: Building2,
       };
     }
     if (portalEntry === 'staff') {
       return {
-        badge: `Branch Staff Console · /staff`,
-        title: `${selectedBranch?.name ?? 'Branch'} Staff Sign In`,
-        subtitle: `Restricted to Sales & Technical NOC staff assigned to ${selectedBranch?.name ?? 'your branch'} (${selectedBranch?.code ?? ''}).`,
-        cta: `Sign In to ${selectedBranch?.code ?? 'Branch'} Staff Desk`,
+        badge: 'Branch Staff Console · /staff',
+        title: 'Staff & Field Operations Sign In',
+        subtitle:
+          'Sign in with your registered Sales, NOC Engineer, or Maintenance Staff email and password — your branch will load automatically.',
+        cta: 'Sign In to Staff Desk',
         icon: Users,
       };
     }
@@ -220,11 +226,7 @@ export const PortalAuthView: React.FC<PortalAuthViewProps> = ({
               <div>
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 mb-1">
                   <EntryIcon className="w-3.5 h-3.5" />
-                  {portalEntry === 'manager'
-                    ? 'Branch Manager Portal'
-                    : portalEntry === 'staff'
-                      ? 'Branch Staff Portal'
-                      : 'Branch Portal'}
+                  Branch Portal
                 </div>
                 <h1 className="font-display text-lg font-bold text-slate-900">
                   Select Your Branch Office
@@ -435,12 +437,12 @@ export const PortalAuthView: React.FC<PortalAuthViewProps> = ({
                   </div>
                 </div>
 
-                {errorMsg && (
+                {(errorMsg || externalError) && (
                   <div
                     role="alert"
                     className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg"
                   >
-                    {errorMsg}
+                    {errorMsg || externalError}
                   </div>
                 )}
 

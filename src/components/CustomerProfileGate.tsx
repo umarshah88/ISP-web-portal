@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Camera,
   CheckCircle2,
   Lock,
   Save,
   Send,
+  Trash2,
   Upload,
+  User as UserIcon,
   UserCheck,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
@@ -56,6 +59,9 @@ export const CustomerProfileGate: React.FC<CustomerProfileGateProps> = ({
     postalCode: customer.postalCode || '',
     address: customer.address || '',
     branchId: String(customer.branchId || branches[0]?.id || 1),
+    avatarDataUrl: customer.avatarDataUrl || '',
+    cnicFrontDataUrl: customer.cnicFrontDataUrl || '',
+    cnicBackDataUrl: customer.cnicBackDataUrl || '',
   });
 
   useEffect(() => {
@@ -69,6 +75,9 @@ export const CustomerProfileGate: React.FC<CustomerProfileGateProps> = ({
       postalCode: customer.postalCode || '',
       address: customer.address || '',
       branchId: String(customer.branchId || branches[0]?.id || 1),
+      avatarDataUrl: customer.avatarDataUrl || '',
+      cnicFrontDataUrl: customer.cnicFrontDataUrl || '',
+      cnicBackDataUrl: customer.cnicBackDataUrl || '',
     });
   }, [customer, branches]);
 
@@ -86,6 +95,23 @@ export const CustomerProfileGate: React.FC<CustomerProfileGateProps> = ({
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [submittingNcr, setSubmittingNcr] = useState(false);
   const [ncrNotice, setNcrNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const handleProfileImage = async (
+    file: File | undefined,
+    field: 'avatarDataUrl' | 'cnicFrontDataUrl' | 'cnicBackDataUrl'
+  ) => {
+    if (!file) return;
+    setProfileNotice(null);
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      setForm((p) => ({ ...p, [field]: dataUrl }));
+    } catch (err) {
+      setProfileNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Image upload failed.',
+      });
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -218,6 +244,120 @@ export const CustomerProfileGate: React.FC<CustomerProfileGateProps> = ({
         </div>
 
         <form onSubmit={handleSaveProfile} className="p-5 sm:p-6 space-y-4">
+          {/* Profile Photo & KYC CNIC Uploads */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pb-4 border-b border-slate-100">
+            <div className="md:col-span-4 flex items-center gap-3.5 bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div className="w-14 h-14 rounded-full bg-white border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+                {form.avatarDataUrl ? (
+                  <img
+                    src={form.avatarDataUrl}
+                    alt={form.name || 'Profile'}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <UserIcon className="w-6 h-6 text-slate-400" />
+                )}
+              </div>
+              <div className="min-w-0 space-y-1">
+                <div className="text-xs font-semibold text-slate-800">Profile Picture</div>
+                <div className="flex flex-wrap gap-1.5">
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer">
+                    <Camera className="w-3 h-3" /> Upload
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => handleProfileImage(e.target.files?.[0], 'avatarDataUrl')}
+                    />
+                  </label>
+                  {form.avatarDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, avatarDataUrl: '' }))}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="md:col-span-4 bg-slate-50 border border-slate-200 rounded-lg p-3 flex items-center gap-3">
+              {form.cnicFrontDataUrl ? (
+                <img
+                  src={form.cnicFrontDataUrl}
+                  alt="CNIC Front"
+                  className="w-16 h-11 object-cover rounded border border-slate-300 shrink-0"
+                />
+              ) : (
+                <div className="w-16 h-11 rounded border border-dashed border-slate-300 bg-white flex items-center justify-center text-[10px] text-slate-400 shrink-0">
+                  Front
+                </div>
+              )}
+              <div className="min-w-0 space-y-1">
+                <div className="text-xs font-semibold text-slate-800">CNIC Front</div>
+                <div className="flex flex-wrap gap-1.5">
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer">
+                    <Upload className="w-3 h-3" /> {form.cnicFrontDataUrl ? 'Replace' : 'Upload'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => handleProfileImage(e.target.files?.[0], 'cnicFrontDataUrl')}
+                    />
+                  </label>
+                  {form.cnicFrontDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, cnicFrontDataUrl: '' }))}
+                      className="inline-flex items-center px-2 py-1 text-[11px] text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="md:col-span-4 bg-slate-50 border border-slate-200 rounded-lg p-3 flex items-center gap-3">
+              {form.cnicBackDataUrl ? (
+                <img
+                  src={form.cnicBackDataUrl}
+                  alt="CNIC Back"
+                  className="w-16 h-11 object-cover rounded border border-slate-300 shrink-0"
+                />
+              ) : (
+                <div className="w-16 h-11 rounded border border-dashed border-slate-300 bg-white flex items-center justify-center text-[10px] text-slate-400 shrink-0">
+                  Back
+                </div>
+              )}
+              <div className="min-w-0 space-y-1">
+                <div className="text-xs font-semibold text-slate-800">CNIC Back</div>
+                <div className="flex flex-wrap gap-1.5">
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer">
+                    <Upload className="w-3 h-3" /> {form.cnicBackDataUrl ? 'Replace' : 'Upload'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => handleProfileImage(e.target.files?.[0], 'cnicBackDataUrl')}
+                    />
+                  </label>
+                  {form.cnicBackDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, cnicBackDataUrl: '' }))}
+                      className="inline-flex items-center px-2 py-1 text-[11px] text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div>
               <label className={labelCls}>Full Name *</label>

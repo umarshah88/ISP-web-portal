@@ -50,6 +50,7 @@ export interface AuthSessionResponse {
   user: User;
   portalType: PortalType;
   portalBranchId: number | null;
+  branchCode?: string | null;
 }
 
 export interface BootstrapPayload {
@@ -95,10 +96,12 @@ export async function apiRequest<T>(
   };
   if (inMemoryAuthToken) {
     headers.Authorization = `Bearer ${inMemoryAuthToken}`;
+    headers['X-Auth-Token'] = inMemoryAuthToken;
   }
   const res = await fetch(path, {
     ...options,
     headers,
+    credentials: 'same-origin',
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

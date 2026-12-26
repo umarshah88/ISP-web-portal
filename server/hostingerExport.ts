@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { AppDatabase } from '../src/shared/types.ts';
+import { buildZipBuffer, type ZipEntry } from './zipBuilder.ts';
 
 export interface HostingerFileEntry {
   key: string;
@@ -15,6 +16,14 @@ const HOSTINGER_ROOT = path.resolve(process.cwd(), 'hostinger-php-laravel');
 
 export const HOSTINGER_FILE_MANIFEST: HostingerFileEntry[] = [
   {
+    key: 'index-php',
+    downloadName: 'index.php',
+    targetPath: 'public_html/index.php',
+    relativeSource: 'public_html/index.php',
+    description: 'Auto-launches /install.php when visiting nexgentele.com until locked',
+    contentType: 'text/plain; charset=utf-8',
+  },
+  {
     key: 'schema-sql',
     downloadName: 'schema.sql',
     targetPath: 'public_html/database/schema.sql',
@@ -27,7 +36,7 @@ export const HOSTINGER_FILE_MANIFEST: HostingerFileEntry[] = [
     downloadName: 'install.php',
     targetPath: 'public_html/install.php',
     relativeSource: 'public_html/install.php',
-    description: 'PHP 8.1+ install wizard (checks extensions/perms, imports schema, locks itself)',
+    description: 'PHP 8.1+ install wizard (quote-aware SQL import, checks, lockfile)',
     contentType: 'text/plain; charset=utf-8',
   },
   {
@@ -35,7 +44,7 @@ export const HOSTINGER_FILE_MANIFEST: HostingerFileEntry[] = [
     downloadName: 'index.php',
     targetPath: 'public_html/api/index.php',
     relativeSource: 'public_html/api/index.php',
-    description: 'Dependency-free PHP 8.1+ PDO MySQL REST API bridge (prepared statements)',
+    description: 'PHP 8.1+ PDO MySQL REST API matching the React frontend contracts',
     contentType: 'text/plain; charset=utf-8',
   },
   {
@@ -43,7 +52,7 @@ export const HOSTINGER_FILE_MANIFEST: HostingerFileEntry[] = [
     downloadName: 'hostinger.htaccess',
     targetPath: 'public_html/.htaccess',
     relativeSource: 'public_html/.htaccess',
-    description: 'Apache rewrite rules routing /api/* to PHP & SPA routes to index.html',
+    description: 'Apache/LiteSpeed rewrite rules routing /api/* to PHP & SPA to index.php',
     contentType: 'text/plain; charset=utf-8',
   },
   {
@@ -119,7 +128,7 @@ export function buildMySqlSeedSql(db: AppDatabase): string {
 
   for (const b of db.branches) {
     lines.push(
-      `INSERT INTO \`branches\` (\`id\`, \`name\`, \`code\`, \`prefix\`, \`city\`, \`address\`, \`phone\`, \`email\`, \`social_links_json\`, \`allowed_modules_json\`, \`latitude\`, \`longitude\`, \`is_active\`) VALUES (${sqlVal(b.id)}, ${sqlVal(b.name)}, ${sqlVal(b.code)}, ${sqlVal(b.prefix)}, ${sqlVal(b.city)}, ${sqlVal(b.address)}, ${sqlVal(b.phone)}, ${sqlVal(b.email)}, ${sqlVal(JSON.stringify(b.socialLinks ?? {}))}, ${sqlVal(JSON.stringify(b.allowedModules ?? []))}, ${sqlVal(b.latitude ?? null)}, ${sqlVal(b.longitude ?? null)}, ${sqlVal(b.isActive)}) ON DUPLICATE KEY UPDATE \`name\` = VALUES(\`name\`), \`city\` = VALUES(\`city\`), \`address\` = VALUES(\`address\`), \`phone\` = VALUES(\`phone\`), \`email\` = VALUES(\`email\`);`
+      `INSERT INTO \`branches\` (\`id\`, \`name\`, \`code\`, \`prefix\`, \`city\`, \`address\`, \`phone\`, \`email\`, \`social_links_json\`, \`allowed_modules_json\`, \`services_summary\`, \`invoice_notes\`, \`bank_accounts_text\`, \`latitude\`, \`longitude\`, \`is_active\`) VALUES (${sqlVal(b.id)}, ${sqlVal(b.name)}, ${sqlVal(b.code)}, ${sqlVal(b.prefix)}, ${sqlVal(b.city)}, ${sqlVal(b.address)}, ${sqlVal(b.phone)}, ${sqlVal(b.email)}, ${sqlVal(JSON.stringify(b.socialLinks ?? {}))}, ${sqlVal(JSON.stringify(b.allowedModules ?? []))}, ${sqlVal(b.servicesSummary ?? '')}, ${sqlVal(b.invoiceNotes ?? '')}, ${sqlVal(b.bankAccountsText ?? '')}, ${sqlVal(b.latitude ?? null)}, ${sqlVal(b.longitude ?? null)}, ${sqlVal(b.isActive)}) ON DUPLICATE KEY UPDATE \`name\` = VALUES(\`name\`), \`city\` = VALUES(\`city\`), \`address\` = VALUES(\`address\`), \`phone\` = VALUES(\`phone\`), \`email\` = VALUES(\`email\`), \`services_summary\` = VALUES(\`services_summary\`), \`invoice_notes\` = VALUES(\`invoice_notes\`), \`bank_accounts_text\` = VALUES(\`bank_accounts_text\`);`
     );
   }
   lines.push('');
@@ -149,4 +158,113 @@ export function buildMySqlSeedSql(db: AppDatabase): string {
 
   lines.push('SET FOREIGN_KEY_CHECKS = 1;');
   return lines.join('\n') + '\n';
+}
+
+function collectDirectoryEntries(
+  absDir: string,
+  zipPrefix: string,
+  entries: ZipEntry[],
+  seen: Set<string>,
+  skipNames: Set<string> = new Set()
+): void {
+  if (!fs.existsSync(absDir)) return;
+  for (const item of fs.readdirSync(absDir, { withFileTypes: true })) {
+    if (skipNames.has(item.name)) continue;
+    const fullPath = path.join(absDir, item.name);
+    const zipName = zipPrefix ? `${zipPrefix}/${item.name}` : item.name;
+    if (item.isDirectory()) {
+      collectDirectoryEntries(fullPath, zipName, entries, seen, skipNames);
+    } else if (item.isFile() && !seen.has(zipName)) {
+      seen.add(zipName);
+      entries.push({ name: zipName, data: fs.readFileSync(fullPath) });
+    }
+  }
+}
+
+/**
+ * Builds the complete Hostinger shared hosting ZIP ready to extract directly
+ * inside public_html/. Visiting nexgentele.com immediately starts install.php
+ * until storage/install.lock is created. Also bundles database/schema.sql,
+ * database/seed.sql, Laravel 11/12 files, and full source code under source/.
+ */
+export function buildCompleteHostingerZip(db: AppDatabase): Buffer {
+  const cwd = process.cwd();
+  const entries: ZipEntry[] = [];
+  const seen = new Set<string>();
+
+  const pushFile = (zipName: string, data: Buffer) => {
+    const normalized = zipName.replace(/^\/+/, '');
+    if (seen.has(normalized)) return;
+    seen.add(normalized);
+    entries.push({ name: normalized, data });
+  };
+
+  // 1. Root Hostinger PHP/Apache files (extract straight into public_html/)
+  const rootMappings: Array<[string, string]> = [
+    ['index.php', 'public_html/index.php'],
+    ['.htaccess', 'public_html/.htaccess'],
+    ['ads.txt', 'public_html/ads.txt'],
+    ['install.php', 'public_html/install.php'],
+    ['api/index.php', 'public_html/api/index.php'],
+    ['database/schema.sql', 'database/schema.sql'],
+    ['database/.htaccess', 'public_html/database/.htaccess'],
+    ['storage/.htaccess', 'public_html/storage/.htaccess'],
+    ['README.md', 'README.md'],
+    [
+      'laravel/database/migrations/2026_01_01_000000_create_nexgen_tables.php',
+      'laravel/database/migrations/2026_01_01_000000_create_nexgen_tables.php',
+    ],
+    ['laravel/routes/api.php', 'laravel/routes/api.php'],
+  ];
+
+  for (const [zipName, rel] of rootMappings) {
+    const full = path.resolve(HOSTINGER_ROOT, rel);
+    if (fs.existsSync(full)) {
+      pushFile(zipName, fs.readFileSync(full));
+    }
+  }
+
+  // Ensure storage/ directory exists upon unzip
+  pushFile('storage/.gitkeep', Buffer.from('', 'utf8'));
+
+  // 2. Live non-secret MySQL seed.sql (branches, packages, coverage areas, CMS)
+  pushFile('database/seed.sql', Buffer.from(buildMySqlSeedSql(db), 'utf8'));
+
+  // 3. Complete compiled React SPA from dist/ (index.html, assets/*, brand/*, PWA icons)
+  const distDir = path.resolve(cwd, 'dist');
+  collectDirectoryEntries(distDir, '', entries, seen, new Set(['src', 'index.php', '.htaccess']));
+
+  // 4. Complete source code under source/ (excludes node_modules, .git, data, .env, secrets)
+  const sourceSkip = new Set([
+    'node_modules',
+    '.git',
+    'data',
+    '.env',
+    '.env.local',
+    '.env.production',
+    '.playwright-cli',
+    'dist',
+    'dev-dist',
+    'hostinger-php-laravel',
+  ]);
+  const rootSourceFiles = [
+    'package.json',
+    'vite.config.ts',
+    'tsconfig.json',
+    'index.html',
+    'server.ts',
+    '.env.example',
+    'metadata.json',
+  ];
+  for (const file of rootSourceFiles) {
+    const full = path.resolve(cwd, file);
+    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+      pushFile(`source/${file}`, fs.readFileSync(full));
+    }
+  }
+  collectDirectoryEntries(path.resolve(cwd, 'src'), 'source/src', entries, seen, sourceSkip);
+  collectDirectoryEntries(path.resolve(cwd, 'server'), 'source/server', entries, seen, sourceSkip);
+  collectDirectoryEntries(path.resolve(cwd, 'public'), 'source/public', entries, seen, sourceSkip);
+
+  return buildZipBuffer(entries);
 }

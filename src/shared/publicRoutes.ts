@@ -56,6 +56,16 @@ export function getPublicPagePath(slug: PublicPageSlug): string {
   return PUBLIC_PAGE_PATHS[slug] ?? '/';
 }
 
+export function parseDedicatedBranchCode(pathname: string): string | null {
+  const normalized = pathname.replace(/\/+$/, '');
+  const match = normalized.match(/^\/(?:branches|b)\/([A-Za-z0-9_-]+)$/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
+export function getDedicatedBranchPath(branchCode: string): string {
+  return `/branches/${encodeURIComponent(branchCode.trim().toLowerCase())}`;
+}
+
 export interface CityCoverageSummary {
   city: string;
   branchId: number | null;

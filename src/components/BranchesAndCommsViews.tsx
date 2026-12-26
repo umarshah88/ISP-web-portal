@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Building2, KeyRound, Mail, MessageCircle, Plus, Router, Save, Send, ShieldCheck } from 'lucide-react';
+import { Building2, KeyRound, Mail, MessageCircle, Pencil, Plus, Router, Save, Send, ShieldCheck, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import type {
   ApiKeyRecord,
@@ -220,8 +220,25 @@ export const BranchesIntegrationsView: React.FC<{
     address: '',
     phone: '',
     email: '',
+    servicesSummary: '',
+    invoiceNotes: '',
+    bankAccountsText: '',
+  });
+  const [editingBranchId, setEditingBranchId] = useState<number | null>(null);
+  const [editBranch, setEditBranch] = useState({
+    name: '',
+    city: '',
+    address: '',
+    phone: '',
+    email: '',
+    servicesSummary: '',
+    invoiceNotes: '',
+    bankAccountsText: '',
+    isActive: true,
   });
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [newKeyName, setNewKeyName] = useState('');
 
   const [smtpHost, setSmtpHost] = useState(selectedBranch?.smtp.host ?? '');
@@ -230,6 +247,8 @@ export const BranchesIntegrationsView: React.FC<{
   const [waDisplay, setWaDisplay] = useState(selectedBranch?.whatsapp.displayPhone ?? '');
   const [jcId, setJcId] = useState(selectedBranch?.paymentGateway.jazzcashMerchantId ?? '');
   const [epId, setEpId] = useState(selectedBranch?.paymentGateway.easypaisaStoreId ?? '');
+  const [bankAccountsText, setBankAccountsText] = useState(selectedBranch?.bankAccountsText ?? '');
+  const [invoiceNotes, setInvoiceNotes] = useState(selectedBranch?.invoiceNotes ?? '');
 
   const syncFieldsFromBranch = (b: Branch) => {
     setSelectedBranchId(b.id);
@@ -239,51 +258,132 @@ export const BranchesIntegrationsView: React.FC<{
     setWaDisplay(b.whatsapp.displayPhone);
     setJcId(b.paymentGateway.jazzcashMerchantId);
     setEpId(b.paymentGateway.easypaisaStoreId);
+    setBankAccountsText(b.bankAccountsText ?? '');
+    setInvoiceNotes(b.invoiceNotes ?? '');
   };
 
   const handleSaveBranchConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedBranch) return;
-    await apiRequest(
-      `/api/branches/${selectedBranch.id}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({
-          smtp: { ...selectedBranch.smtp, host: smtpHost, username: smtpUser, configured: true },
-          whatsapp: {
-            ...selectedBranch.whatsapp,
-            phoneNumberId: waPhoneId,
-            displayPhone: waDisplay,
-            connected: Boolean(waPhoneId),
-          },
-          paymentGateway: {
-            ...selectedBranch.paymentGateway,
-            jazzcashMerchantId: jcId,
-            jazzcashEnabled: Boolean(jcId),
-            easypaisaStoreId: epId,
-            easypaisaEnabled: Boolean(epId),
-          },
-        }),
-      },
-      activeUser.id
-    );
-    setSavedNotice(`Saved SMTP, WhatsApp, and Payment Gateway config for ${selectedBranch.name}.`);
-    await onRefresh();
+    setSavedNotice(null);
+    setErrorNotice(null);
+    setBusy(true);
+    try {
+      await apiRequest(
+        `/api/branches/${selectedBranch.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            smtp: { ...selectedBranch.smtp, host: smtpHost, username: smtpUser, configured: true },
+            whatsapp: {
+              ...selectedBranch.whatsapp,
+              phoneNumberId: waPhoneId,
+              displayPhone: waDisplay,
+              connected: Boolean(waPhoneId),
+            },
+            paymentGateway: {
+              ...selectedBranch.paymentGateway,
+              jazzcashMerchantId: jcId,
+              jazzcashEnabled: Boolean(jcId),
+              easypaisaStoreId: epId,
+              easypaisaEnabled: Boolean(epId),
+            },
+            bankAccountsText,
+            invoiceNotes,
+          }),
+        },
+        activeUser.id
+      );
+      setSavedNotice(`Saved gateways & invoice deposit notes for ${selectedBranch.name}.`);
+      await onRefresh();
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : 'Failed to save branch settings.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleCreateBranch = async (e: React.FormEvent) => {
     e.preventDefault();
-    const created = await apiRequest<Branch>(
-      '/api/branches',
-      {
-        method: 'POST',
-        body: JSON.stringify(newBranch),
-      },
-      activeUser.id
-    );
-    setNewBranch({ name: '', code: '', city: '', address: '', phone: '', email: '' });
-    setSavedNotice(`Created branch ${created.name} with prefix ${created.prefix}.`);
-    await onRefresh();
+    setSavedNotice(null);
+    setErrorNotice(null);
+    setBusy(true);
+    try {
+      const created = await apiRequest<Branch>(
+        '/api/branches',
+        {
+          method: 'POST',
+          body: JSON.stringify(newBranch),
+        },
+        activeUser.id
+      );
+      setNewBranch({
+        name: '',
+        code: '',
+        city: '',
+        address: '',
+        phone: '',
+        email: '',
+        servicesSummary: '',
+        invoiceNotes: '',
+        bankAccountsText: '',
+      });
+      setSavedNotice(`Created branch ${created.name} with prefix ${created.prefix}.`);
+      await onRefresh();
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : 'Failed to create branch.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openEditBranch = (b: Branch) => {
+    setEditingBranchId(b.id);
+    setEditBranch({
+      name: b.name,
+      city: b.city,
+      address: b.address,
+      phone: b.phone,
+      email: b.email,
+      servicesSummary: b.servicesSummary ?? '',
+      invoiceNotes: b.invoiceNotes ?? '',
+      bankAccountsText: b.bankAccountsText ?? '',
+      isActive: b.isActive !== false,
+    });
+    setErrorNotice(null);
+  };
+
+  const handleUpdateBranch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBranchId) return;
+    setSavedNotice(null);
+    setErrorNotice(null);
+    setBusy(true);
+    try {
+      await apiRequest(`/api/branches/${editingBranchId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(editBranch),
+      });
+      setEditingBranchId(null);
+      setSavedNotice('Branch profile updated successfully.');
+      await onRefresh();
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : 'Failed to update branch.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteBranch = async (b: Branch) => {
+    setSavedNotice(null);
+    setErrorNotice(null);
+    try {
+      await apiRequest(`/api/branches/${b.id}`, { method: 'DELETE' });
+      setSavedNotice(`Deleted branch ${b.name}.`);
+      await onRefresh();
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : 'Failed to delete branch.');
+    }
   };
 
   const handleCreateKey = async (e: React.FormEvent) => {
@@ -368,6 +468,11 @@ export const BranchesIntegrationsView: React.FC<{
       {savedNotice && (
         <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-800">
           {savedNotice}
+        </div>
+      )}
+      {errorNotice && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
+          {errorNotice}
         </div>
       )}
 
@@ -480,15 +585,186 @@ export const BranchesIntegrationsView: React.FC<{
               </div>
             </div>
 
+            <div className="md:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Invoice Bank Deposit / Account Details (Printed in Notes Area)
+                </label>
+                <textarea
+                  rows={4}
+                  value={bankAccountsText}
+                  onChange={(e) => setBankAccountsText(e.target.value)}
+                  placeholder={'For Bank Deposit:\nTitle: NEXGEN TELECOMMUNICATION\nBank Name: Allied Bank\nAccount No.: ...'}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Additional Branch Invoice Notes
+                </label>
+                <textarea
+                  rows={4}
+                  value={invoiceNotes}
+                  onChange={(e) => setInvoiceNotes(e.target.value)}
+                  placeholder="Optional payment reminders or local branch billing notes..."
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+
             <div className="md:col-span-3 flex justify-end">
               <button
                 type="submit"
-                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer inline-flex items-center gap-1.5"
+                disabled={busy}
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 cursor-pointer inline-flex items-center gap-1.5"
               >
-                <Save className="w-3.5 h-3.5" /> Save Branch Settings
+                <Save className="w-3.5 h-3.5" /> {busy ? 'Saving...' : 'Save Branch Settings'}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Branches Directory (Edit / Delete for Super Admin) */}
+      {activeTab === 'gateways' && activeUser.role === 'super-admin' && (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200">
+            <h3 className="font-display text-base font-semibold text-slate-900">
+              Registered Branch Offices ({branches.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Edit branch details, public services summary, or remove unused branches.
+            </p>
+          </div>
+          {editingBranchId !== null && (
+            <form
+              onSubmit={handleUpdateBranch}
+              className="p-5 bg-amber-50/70 border-b border-amber-200 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                  Editing Branch #{editingBranchId}
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setEditingBranchId(null)}
+                  className="text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  required
+                  value={editBranch.name}
+                  onChange={(e) => setEditBranch({ ...editBranch, name: e.target.value })}
+                  placeholder="Branch Name"
+                  className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                />
+                <input
+                  required
+                  value={editBranch.city}
+                  onChange={(e) => setEditBranch({ ...editBranch, city: e.target.value })}
+                  placeholder="City"
+                  className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                />
+                <input
+                  required
+                  value={editBranch.phone}
+                  onChange={(e) => setEditBranch({ ...editBranch, phone: e.target.value })}
+                  placeholder="Phone"
+                  className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+                />
+                <input
+                  required
+                  type="email"
+                  value={editBranch.email}
+                  onChange={(e) => setEditBranch({ ...editBranch, email: e.target.value })}
+                  placeholder="Branch Email"
+                  className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                />
+                <input
+                  required
+                  value={editBranch.address}
+                  onChange={(e) => setEditBranch({ ...editBranch, address: e.target.value })}
+                  placeholder="Office Address"
+                  className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg sm:col-span-2"
+                />
+                <input
+                  value={editBranch.servicesSummary}
+                  onChange={(e) => setEditBranch({ ...editBranch, servicesSummary: e.target.value })}
+                  placeholder="Services offered (comma-separated, shown on home & branch page)"
+                  className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg sm:col-span-3"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editBranch.isActive}
+                    onChange={(e) => setEditBranch({ ...editBranch, isActive: e.target.checked })}
+                  />
+                  Branch Active
+                </label>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
+                >
+                  {busy ? 'Saving...' : 'Save Branch Changes'}
+                </button>
+              </div>
+            </form>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                  <th className="py-2.5 px-4">Branch</th>
+                  <th className="py-2.5 px-4">Code / Prefix</th>
+                  <th className="py-2.5 px-4">City &amp; Contact</th>
+                  <th className="py-2.5 px-4">Services Summary</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {branches.map((b) => (
+                  <tr key={b.id} className="hover:bg-slate-50">
+                    <td className="py-2.5 px-4 font-medium text-slate-900">{b.name}</td>
+                    <td className="py-2.5 px-4 font-mono text-xs text-slate-600">
+                      {b.code} · {b.prefix}
+                    </td>
+                    <td className="py-2.5 px-4 text-xs text-slate-600">
+                      {b.city} · {b.phone}
+                    </td>
+                    <td className="py-2.5 px-4 text-xs text-slate-500 max-w-xs truncate">
+                      {b.servicesSummary || '—'}
+                    </td>
+                    <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditBranch(b)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit
+                        </button>
+                        {branches.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBranch(b)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-red-700 border border-red-200 rounded-md hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" /> Delete
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -506,14 +782,14 @@ export const BranchesIntegrationsView: React.FC<{
               required
               value={newBranch.name}
               onChange={(e) => setNewBranch({ ...newBranch, name: e.target.value })}
-              placeholder="Branch Name (e.g. Bhalwal Branch)"
+              placeholder="Branch Name (e.g. Lahore Gulberg Branch)"
               className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
             <input
               required
               value={newBranch.code}
-              onChange={(e) => setNewBranch({ ...newBranch, code: e.target.value })}
-              placeholder="Short Code (e.g. BHL)"
+              onChange={(e) => setNewBranch({ ...newBranch, code: e.target.value.toUpperCase() })}
+              placeholder="Short Code (e.g. LHR)"
               className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono uppercase"
             />
             <input
@@ -547,10 +823,17 @@ export const BranchesIntegrationsView: React.FC<{
             />
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5"
+              disabled={busy}
+              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-1.5"
             >
-              <Plus className="w-4 h-4" /> Create Branch
+              <Plus className="w-4 h-4" /> {busy ? 'Creating...' : 'Create Branch'}
             </button>
+            <input
+              value={newBranch.servicesSummary}
+              onChange={(e) => setNewBranch({ ...newBranch, servicesSummary: e.target.value })}
+              placeholder="Services offered (e.g. FTTH Broadband, Corporate DIA, CCTV & Fiber Maintenance)"
+              className="px-3 py-2 text-sm border border-slate-300 rounded-lg sm:col-span-3"
+            />
           </div>
         </form>
       )}

@@ -6,12 +6,19 @@ import {
   MessageSquare,
   Printer,
   Send,
+  User as UserIcon,
   Wifi,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
-import { checkCoverageMatch, formatCurrencyPKR } from '../shared/ispRules';
+import {
+  checkCoverageMatch,
+  formatCurrencyPKR,
+  resolveCustomerConnectionState,
+} from '../shared/ispRules';
 import { getComplaintStatusMeta } from '../shared/ncr';
+import { BandwidthUsageCharts } from './BandwidthUsageCharts';
 import { CustomerProfileGate } from './CustomerProfileGate';
+import { PrintableInvoiceModal } from './PrintableInvoiceModal';
 import type {
   Branch,
   Complaint,
@@ -91,7 +98,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   }
 
   const currentPkg = packages.find((p) => p.id === customer.packageId);
-  const activeSession = radiusSessions.find((s) => s.status === 'active');
+  const connectionState = resolveCustomerConnectionState(customer, invoices, radiusSessions);
   const outstandingTotal = invoices
     .filter((i) => i.status === 'issued' || i.status === 'overdue')
     .reduce((sum, i) => sum + i.totalAmount, 0);
@@ -184,20 +191,33 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     <div className="space-y-6">
       {/* Customer Header Summary */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="text-xs font-mono text-slate-500">
-            Customer ID: {customer.customerCode} · {branch?.name} · {customer.connectionType}
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-14 h-14 rounded-full bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+            {customer.avatarDataUrl ? (
+              <img
+                src={customer.avatarDataUrl}
+                alt={customer.name}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <UserIcon className="w-6 h-6 text-slate-400" />
+            )}
           </div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 mt-1">
-            {customer.name}
-          </h1>
-          <p className="text-sm text-slate-600 mt-0.5">{customer.address}</p>
+          <div className="min-w-0">
+            <div className="text-xs font-mono text-slate-500 truncate">
+              Customer ID: {customer.customerCode} · {branch?.name} · {customer.connectionType}
+            </div>
+            <h1 className="font-display text-2xl font-bold text-slate-900 mt-0.5 truncate">
+              {customer.name}
+            </h1>
+            <p className="text-sm text-slate-600 mt-0.5 truncate">{customer.address}</p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-6">
           <div>
             <div className="text-xs text-slate-500">Active Plan</div>
             <div className="text-sm font-semibold text-slate-900">
-              {currentPkg?.name ?? 'Standard Fiber'} ({currentPkg?.speedMbps} Mbps)
+              {currentPkg?.name ?? 'Standard Fiber'} ({currentPkg?.speedMbps ?? 0} Mbps)
             </div>
           </div>
           <div>
@@ -207,13 +227,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-500">Connection</div>
-            <div
-              className={`text-sm font-semibold ${
-                customer.status === 'active' ? 'text-emerald-700' : 'text-red-700'
-              }`}
-            >
-              {customer.status.toUpperCase()} {activeSession ? '· Online' : '· Offline'}
+            <div className="text-xs text-slate-500">Connection Status</div>
+            <div className="mt-0.5">
+              <span
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-md border text-xs font-semibold ${connectionState.badgeClass}`}
+              >
+                {connectionState.label}
+              </span>
             </div>
           </div>
           <div>
@@ -223,6 +243,36 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Connection Lifecycle Steps */}
+      <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs">
+          {(['requested', 'in_process', 'active'] as const).map((step, idx) => {
+            const labels = { requested: '1. Requested', in_process: '2. In Process', active: '3. Active' };
+            const currentOrder =
+              connectionState.phase === 'active' ? 2 : connectionState.phase === 'in_process' ? 1 : 0;
+            const done = idx < currentOrder;
+            const current = idx === currentOrder;
+            return (
+              <React.Fragment key={step}>
+                <span
+                  className={`px-2.5 py-1 rounded-md font-semibold border ${
+                    current
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : done
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-50 text-slate-400 border-slate-200'
+                  }`}
+                >
+                  {labels[step]}
+                </span>
+                {idx < 2 && <span className="text-slate-300">→</span>}
+              </React.Fragment>
+            );
+          })}
+        </div>
+        <p className="text-xs text-slate-600">{connectionState.detail}</p>
       </div>
 
       {paymentBanner && (
@@ -237,6 +287,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         branches={branches.length > 0 ? branches : branch ? [branch] : []}
         packages={packages}
         onRefresh={onRefresh}
+      />
+
+      <BandwidthUsageCharts
+        sessions={radiusSessions}
+        title="Your Bandwidth Usage"
+        subtitle={`Daily and monthly data consumption for PPPoE/RADIUS account ${customer.radiusUsername}.`}
+        compact
       />
 
       {/* Invoices & Online Payment */}
@@ -586,78 +643,15 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         </section>
       </div>
 
-      {/* Printable Receipt Modal */}
+      {/* Printable A4 Invoice Modal */}
       {printInvoice && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-lg w-full p-6 border border-slate-200 space-y-4">
-            <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-              <div>
-                <h3 className="font-display text-lg font-bold text-slate-900">
-                  NexGen Telecommunication Pvt Ltd
-                </h3>
-                <p className="text-xs text-slate-500">
-                  {branch?.name} · {branch?.address}
-                </p>
-              </div>
-              <span className="font-mono text-xs font-semibold text-slate-700">
-                {printInvoice.invoiceNumber}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <div>
-                <span className="text-xs text-slate-500 block">Customer</span>
-                <span className="font-semibold">{customer.name}</span>
-                <span className="block font-mono text-xs text-slate-500">
-                  {customer.customerCode}
-                </span>
-              </div>
-              <div className="text-right">
-                <span className="text-xs text-slate-500 block">Billing Month</span>
-                <span className="font-mono">{printInvoice.billingMonth}</span>
-              </div>
-            </div>
-            <div className="border-t border-b border-slate-200 py-3 space-y-1.5 text-sm">
-              <div className="flex justify-between">
-                <span className="text-slate-600">Plan Charges ({currentPkg?.name})</span>
-                <span className="font-mono tabular-nums">
-                  {formatCurrencyPKR(printInvoice.amount)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Telecom Tax</span>
-                <span className="font-mono tabular-nums">
-                  {formatCurrencyPKR(printInvoice.taxAmount)}
-                </span>
-              </div>
-              <div className="flex justify-between font-bold text-slate-900 pt-2 border-t border-slate-100">
-                <span>Total</span>
-                <span className="font-mono tabular-nums">
-                  {formatCurrencyPKR(printInvoice.totalAmount)}
-                </span>
-              </div>
-            </div>
-            <div className="text-xs text-slate-500">
-              Status: {printInvoice.status.toUpperCase()}
-              {printInvoice.transactionId ? ` · Tx: ${printInvoice.transactionId}` : ''}
-            </div>
-            <div className="flex justify-end gap-2 no-print">
-              <button
-                type="button"
-                onClick={() => setPrintInvoice(null)}
-                className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
-              >
-                Print PDF
-              </button>
-            </div>
-          </div>
-        </div>
+        <PrintableInvoiceModal
+          invoice={printInvoice}
+          customer={customer}
+          branch={branch}
+          pkg={currentPkg}
+          onClose={() => setPrintInvoice(null)}
+        />
       )}
     </div>
   );

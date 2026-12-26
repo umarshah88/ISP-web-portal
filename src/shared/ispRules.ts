@@ -2,15 +2,19 @@ import type {
   ApprovalStatus,
   Branch,
   BranchModuleKey,
+  ConnectionPhase,
   CoverageArea,
+  Customer,
   Expense,
   Invoice,
   NasRateLimitMode,
   NasVendor,
+  Package,
   PermissionKey,
   PortalEntryType,
   PortalType,
   RadiusNasDevice,
+  RadiusSession,
   UserRole,
 } from './types.ts';
 
@@ -325,6 +329,15 @@ const ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
     'projects.view',
     'projects.manage',
   ],
+  'maintenance-staff': [
+    'customers.view',
+    'inventory.view',
+    'inventory.manage',
+    'complaints.view',
+    'complaints.manage',
+    'projects.view',
+    'projects.manage',
+  ],
   customer: ['packages.view', 'invoices.view', 'invoices.pay', 'complaints.view'],
 };
 
@@ -371,16 +384,17 @@ export function validatePortalAccess(
   }
 
   if (portalType === 'branch') {
-    if (!targetBranchId) {
-      return { allowed: false, reason: 'Please select a branch portal.' };
-    }
     if (user.role === 'customer') {
       return {
         allowed: false,
         reason: 'Customer accounts must sign in through /portal.',
       };
     }
-    if (portalEntry === 'manager' && user.role !== 'branch-manager' && user.role !== 'super-admin') {
+    if (
+      portalEntry === 'manager' &&
+      user.role !== 'branch-manager' &&
+      user.role !== 'super-admin'
+    ) {
       return {
         allowed: false,
         reason: 'Branch staff accounts must sign in via /staff.',
@@ -389,7 +403,13 @@ export function validatePortalAccess(
     if (user.role === 'super-admin') {
       return { allowed: true };
     }
-    if (user.branchId !== targetBranchId) {
+    if (!user.branchId) {
+      return {
+        allowed: false,
+        reason: 'Your account is not assigned to any branch. Contact Super Admin.',
+      };
+    }
+    if (targetBranchId && user.branchId !== targetBranchId) {
       return {
         allowed: false,
         reason: 'Your staff account is assigned to a different branch.',
@@ -552,3 +572,174 @@ export function buildVendorNasSnippet(
   ].join('\n');
 }
 
+export const STAFF_ROLE_LABELS: Record<Exclude<UserRole, 'customer'>, string> = {
+  'super-admin': 'Super Admin',
+  'branch-manager': 'Branch Manager',
+  'sales-staff': 'Sales Staff',
+  'technical-staff': 'NOC Engineer',
+  'maintenance-staff': 'Maintenance Staff',
+};
+
+export function isSafeRasterImageDataUrl(value: unknown, maxLength = 2_500_000): boolean {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > maxLength) return false;
+  return /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed);
+}
+
+export interface CustomerConnectionState {
+  phase: ConnectionPhase;
+  statusKey:
+    | 'requested'
+    | 'in_process'
+    | 'active_online'
+    | 'active_offline'
+    | 'suspended'
+    | 'bill_due'
+    | 'terminated';
+  label: string;
+  shortLabel: string;
+  detail: string;
+  badgeClass: string;
+  textClass: string;
+}
+
+export function resolveCustomerConnectionState(
+  customer: Pick<Customer, 'id' | 'status' | 'connectionPhase' | 'profileCompleted'>,
+  invoices: Array<Pick<Invoice, 'customerId' | 'status'>> = [],
+  radiusSessions: Array<Pick<RadiusSession, 'customerId' | 'status'>> = []
+): CustomerConnectionState {
+  if (customer.status === 'terminated') {
+    return {
+      phase: 'requested',
+      statusKey: 'terminated',
+      label: 'TERMINATED',
+      shortLabel: 'Terminated',
+      detail: 'Connection terminated by branch office.',
+      badgeClass: 'bg-slate-200 text-slate-700 border-slate-300',
+      textClass: 'text-slate-600',
+    };
+  }
+
+  if (customer.status === 'suspended') {
+    return {
+      phase: 'active',
+      statusKey: 'suspended',
+      label: 'SUSPENDED',
+      shortLabel: 'Suspended',
+      detail: 'Connection temporarily suspended.',
+      badgeClass: 'bg-red-50 text-red-700 border-red-200',
+      textClass: 'text-red-700',
+    };
+  }
+
+  const effectivePhase: ConnectionPhase =
+    customer.connectionPhase ??
+    (customer.status === 'active'
+      ? 'active'
+      : customer.status === 'pending'
+        ? 'requested'
+        : 'requested');
+
+  if (effectivePhase === 'in_process') {
+    return {
+      phase: 'in_process',
+      statusKey: 'in_process',
+      label: 'IN PROCESS',
+      shortLabel: 'In Process',
+      detail: 'Connection is currently under fiber installation & activation.',
+      badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+      textClass: 'text-blue-700',
+    };
+  }
+
+  if (effectivePhase === 'requested' || customer.status === 'pending') {
+    return {
+      phase: 'requested',
+      statusKey: 'requested',
+      label: 'REQUESTED',
+      shortLabel: 'Requested',
+      detail:
+        customer.profileCompleted === false
+          ? 'Complete your profile & CNIC upload to proceed with installation.'
+          : 'Application submitted and awaiting branch installation dispatch.',
+      badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+      textClass: 'text-amber-700',
+    };
+  }
+
+  const hasBillDue = invoices.some(
+    (inv) =>
+      inv.customerId === customer.id &&
+      (inv.status === 'overdue' || inv.status === 'issued' || inv.status === 'partially_paid')
+  );
+  if (hasBillDue) {
+    return {
+      phase: 'active',
+      statusKey: 'bill_due',
+      label: 'ACTIVE · Bill Due',
+      shortLabel: 'Bill Due',
+      detail: 'Connection active — please settle your open invoice to avoid suspension.',
+      badgeClass: 'bg-orange-50 text-orange-800 border-orange-200',
+      textClass: 'text-orange-700',
+    };
+  }
+
+  const isOnline = radiusSessions.some(
+    (s) => s.customerId === customer.id && s.status === 'active'
+  );
+  if (isOnline) {
+    return {
+      phase: 'active',
+      statusKey: 'active_online',
+      label: 'ACTIVE · Online',
+      shortLabel: 'Online',
+      detail: 'Live PPPoE/RADIUS session connected.',
+      badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      textClass: 'text-emerald-700',
+    };
+  }
+
+  return {
+    phase: 'active',
+    statusKey: 'active_offline',
+    label: 'ACTIVE · Offline',
+    shortLabel: 'Offline',
+    detail: 'Account active; no live RADIUS session detected right now.',
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
+    textClass: 'text-slate-700',
+  };
+}
+
+export function filterPackagesForBranch(
+  packages: Package[],
+  branchId: number | null,
+  options?: { includeGlobalFallback?: boolean }
+): { packages: Package[]; usingGlobalFallback: boolean } {
+  const active = packages.filter((p) => p.isActive !== false);
+  if (!branchId) {
+    return { packages: active, usingGlobalFallback: false };
+  }
+  const branchSpecific = active.filter((p) => p.branchId === branchId);
+  if (branchSpecific.length > 0) {
+    return { packages: branchSpecific, usingGlobalFallback: false };
+  }
+  if (options?.includeGlobalFallback) {
+    const globalPkgs = active.filter((p) => p.branchId === null);
+    return { packages: globalPkgs, usingGlobalFallback: globalPkgs.length > 0 };
+  }
+  return { packages: [], usingGlobalFallback: false };
+}
+
+export const FIXED_HQ_COMPANY_DETAILS = {
+  companyName: 'NexGen Telecommunication Pvt. Ltd',
+  phone: '+92 333 500 8893',
+  addressLine1: 'Office # 1, 1st Floor, NexGen Building,',
+  addressLine2: 'Raffi Park, Lahore Road',
+  cityLine: 'Sargodha, Punjab 40100',
+  country: 'Pakistan',
+  website: 'www.nexgentele.com',
+  email: 'info@nexgentele.com',
+  ntn: 'NTN 7542547',
+} as const;

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   ArrowRight,
+  Building2,
   Code2,
   Cpu,
   Globe,
@@ -36,6 +37,7 @@ interface PublicWebsiteProps {
   packages: Package[];
   coverageAreas: CoverageArea[];
   onNavigatePage: (slug: PublicPageSlug) => void;
+  onSelectBranchPage?: (branchCode: string) => void;
   onEnterWorkspace: (portal: PortalType, branchCode?: string) => void;
   onRegistered: () => Promise<void>;
 }
@@ -62,6 +64,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
   packages,
   coverageAreas,
   onNavigatePage,
+  onSelectBranchPage,
   onEnterWorkspace,
   onRegistered,
 }) => {
@@ -566,6 +569,61 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
               </div>
             </section>
 
+            {/* 4b. Our Regional Branches */}
+            {branches.length > 0 && (
+              <section className="mx-auto max-w-7xl px-6 pt-14 pb-4">
+                <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-700">
+                      Regional Network
+                    </p>
+                    <h2 className="mt-1.5 font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950">
+                      Our Branches &amp; Local Services
+                    </h2>
+                    <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
+                      Each branch operates independently under Central HQ with dedicated packages, local fiber support, and regional billing offices.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {branches.map((b) => (
+                    <div
+                      key={b.id}
+                      className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between gap-4 hover:border-amber-400 transition-colors"
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-blue-700">
+                            <Building2 className="w-3.5 h-3.5" /> {b.city}
+                          </span>
+                          <span className="text-[11px] font-mono text-slate-500">{b.prefix}</span>
+                        </div>
+                        <h3 className="font-display text-lg font-bold text-slate-950">{b.name}</h3>
+                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                          {b.servicesSummary?.trim() ||
+                            `FTTH Broadband, Business Fiber, Local Installation & Technical Support in ${b.city}.`}
+                        </p>
+                        <div className="text-xs font-mono text-slate-500 pt-1">{b.phone}</div>
+                      </div>
+                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSelectBranchPage
+                              ? onSelectBranchPage(b.code)
+                              : onNavigatePage('packages')
+                          }
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 hover:text-amber-700 cursor-pointer"
+                        >
+                          View Branch Page &amp; Packages <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {/* 5. City-First -> Area Coverage Checker */}
             <section id="availability-checker" className="mx-auto max-w-7xl px-6 py-14">
               <CityAvailabilityChecker
@@ -613,6 +671,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
               coverageAreas={coverageAreas}
               initialRegState={regPreselect}
               onNavigatePage={onNavigatePage}
+              onSelectBranchPage={onSelectBranchPage}
               onStartRegistration={handleStartRegistration}
               onEnterCustomerPortal={() => onEnterWorkspace('customer')}
               onRegistered={onRegistered}

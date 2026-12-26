@@ -70,4 +70,41 @@
     page-break-after: avoid !important;
     page-break-inside: avoid !important;
   }
+
+  body.printing-invoice-a4 * {
+    visibility: hidden !important;
+  }
+
+  body.printing-invoice-a4 .invoice-a4-print-sheet,
+  body.printing-invoice-a4 .invoice-a4-print-sheet * {
+    visibility: visible !important;
+  }
+
+  body.printing-invoice-a4 .invoice-a4-print-sheet {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 210mm !important;
+    height: 297mm !important;
+    min-height: 297mm !important;
+    max-width: 210mm !important;
+    max-height: 297mm !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    padding: 12mm 14mm !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    overflow: hidden !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    page-break-after: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body.printing-invoice-a4 .invoice-a4-print-sheet * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
 }

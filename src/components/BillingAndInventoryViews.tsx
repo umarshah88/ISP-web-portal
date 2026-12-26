@@ -5,10 +5,13 @@ import {
   FilePlus2,
   Layers,
   PackageCheck,
+  Pencil,
   Printer,
+  Trash2,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { computeBranchProfitLoss, formatCurrencyPKR, hasPermission } from '../shared/ispRules';
+import { PrintableInvoiceModal } from './PrintableInvoiceModal';
 import type {
   Branch,
   Customer,
@@ -39,6 +42,15 @@ export const InvoicesView: React.FC<{
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('jazzcash');
   const [banner, setBanner] = useState<string | null>(null);
   const [printInv, setPrintInv] = useState<Invoice | null>(null);
+  const [editingInv, setEditingInv] = useState<Invoice | null>(null);
+  const [invDraft, setInvDraft] = useState({
+    status: 'issued',
+    billingMonth: '',
+    dueDate: '',
+    amount: 0,
+    taxAmount: 0,
+    discountAmount: 0,
+  });
 
   const canCreate = hasPermission(activeUser.role, 'invoices.create');
   const filtered = invoices.filter(
@@ -95,6 +107,43 @@ export const InvoicesView: React.FC<{
     setBanner(
       `Payment recorded (${res.transactionId}). RADIUS auto-recharged until ${res.newExpiry}; confirmation sent via branch SMTP & WhatsApp.`
     );
+    await onRefresh();
+  };
+
+  const openEditInv = (inv: Invoice) => {
+    setEditingInv(inv);
+    setInvDraft({
+      status: inv.status,
+      billingMonth: inv.billingMonth,
+      dueDate: inv.dueDate,
+      amount: inv.amount,
+      taxAmount: inv.taxAmount,
+      discountAmount: inv.discountAmount,
+    });
+  };
+
+  const handleSaveInv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingInv) return;
+    await apiRequest(`/api/invoices/${editingInv.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        status: invDraft.status,
+        billingMonth: invDraft.billingMonth,
+        dueDate: invDraft.dueDate,
+        amount: Number(invDraft.amount),
+        taxAmount: Number(invDraft.taxAmount),
+        discountAmount: Number(invDraft.discountAmount),
+      }),
+    });
+    setEditingInv(null);
+    setBanner(`Updated invoice ${editingInv.invoiceNumber}.`);
+    await onRefresh();
+  };
+
+  const handleDeleteInv = async (inv: Invoice) => {
+    await apiRequest(`/api/invoices/${inv.id}`, { method: 'DELETE' });
+    setBanner(`Deleted invoice ${inv.invoiceNumber}.`);
     await onRefresh();
   };
 
@@ -207,6 +256,87 @@ export const InvoicesView: React.FC<{
         </div>
       </div>
 
+      {editingInv && (
+        <form
+          onSubmit={handleSaveInv}
+          className="bg-amber-50/70 border border-amber-300 rounded-xl p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold text-slate-900">
+              Edit Invoice {editingInv.invoiceNumber}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setEditingInv(null)}
+              className="text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
+            <div>
+              <label className="block text-[11px] text-slate-600 mb-1">Status</label>
+              <select
+                value={invDraft.status}
+                onChange={(e) => setInvDraft({ ...invDraft, status: e.target.value })}
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+              >
+                <option value="draft">Draft</option>
+                <option value="issued">Issued</option>
+                <option value="overdue">Overdue</option>
+                <option value="partially_paid">Partially Paid</option>
+                <option value="paid">Paid</option>
+                <option value="void">Void</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-600 mb-1">Month</label>
+              <input
+                type="month"
+                value={invDraft.billingMonth}
+                onChange={(e) => setInvDraft({ ...invDraft, billingMonth: e.target.value })}
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-600 mb-1">Due Date</label>
+              <input
+                type="date"
+                value={invDraft.dueDate}
+                onChange={(e) => setInvDraft({ ...invDraft, dueDate: e.target.value })}
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-600 mb-1">Amount</label>
+              <input
+                type="number"
+                min={0}
+                value={invDraft.amount}
+                onChange={(e) => setInvDraft({ ...invDraft, amount: Number(e.target.value) })}
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-600 mb-1">Tax</label>
+              <input
+                type="number"
+                min={0}
+                value={invDraft.taxAmount}
+                onChange={(e) => setInvDraft({ ...invDraft, taxAmount: Number(e.target.value) })}
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer h-[32px]"
+            >
+              Save Invoice
+            </button>
+          </div>
+        </form>
+      )}
+
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
@@ -266,22 +396,40 @@ export const InvoicesView: React.FC<{
                         </div>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="inline-flex items-center gap-2">
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => setPrintInv(inv)}
-                          className="px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1"
+                          className="px-2 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1"
                         >
                           <Printer className="w-3.5 h-3.5" /> PDF
                         </button>
+                        {canCreate && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditInv(inv)}
+                              className="px-2 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Pencil className="w-3 h-3" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteInv(inv)}
+                              className="px-2 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </>
+                        )}
                         {inv.status !== 'paid' && (
                           <button
                             type="button"
                             onClick={() => handlePay(inv.id)}
-                            className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 cursor-pointer inline-flex items-center gap-1"
+                            className="px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 cursor-pointer inline-flex items-center gap-1"
                           >
-                            <CreditCard className="w-3.5 h-3.5" /> Mark Paid + RADIUS
+                            <CreditCard className="w-3.5 h-3.5" /> Pay
                           </button>
                         )}
                       </div>
@@ -295,73 +443,15 @@ export const InvoicesView: React.FC<{
       </div>
 
       {printInv && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-lg w-full p-6 border border-slate-200 space-y-4">
-            <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-              <div>
-                <h3 className="font-display text-lg font-bold text-slate-900">
-                  NexGen Telecommunication Pvt Ltd
-                </h3>
-                <p className="text-xs text-slate-500">
-                  {branches.find((b) => b.id === printInv.branchId)?.name} ·{' '}
-                  {branches.find((b) => b.id === printInv.branchId)?.address}
-                </p>
-              </div>
-              <span className="font-mono text-xs font-bold">{printInv.invoiceNumber}</span>
-            </div>
-            <div className="text-sm space-y-1">
-              <div>
-                Subscriber:{' '}
-                <span className="font-semibold">
-                  {customers.find((c) => c.id === printInv.customerId)?.name}
-                </span>
-              </div>
-              <div className="font-mono text-xs text-slate-500">
-                Customer Code: {customers.find((c) => c.id === printInv.customerId)?.customerCode} ·
-                Package:{' '}
-                {
-                  packages.find(
-                    (p) => p.id === customers.find((c) => c.id === printInv.customerId)?.packageId
-                  )?.name
-                }
-              </div>
-            </div>
-            <div className="border-t border-b border-slate-200 py-3 space-y-1.5 text-sm">
-              <div className="flex justify-between">
-                <span>Subscription Fee</span>
-                <span className="font-mono tabular-nums">{formatCurrencyPKR(printInv.amount)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Tax</span>
-                <span className="font-mono tabular-nums">
-                  {formatCurrencyPKR(printInv.taxAmount)}
-                </span>
-              </div>
-              <div className="flex justify-between font-bold text-slate-900 pt-2 border-t border-slate-100">
-                <span>Total Payable</span>
-                <span className="font-mono tabular-nums">
-                  {formatCurrencyPKR(printInv.totalAmount)}
-                </span>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 no-print">
-              <button
-                type="button"
-                onClick={() => setPrintInv(null)}
-                className="px-4 py-2 text-xs font-medium border border-slate-200 rounded-lg cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
-              >
-                Print Invoice
-              </button>
-            </div>
-          </div>
-        </div>
+        <PrintableInvoiceModal
+          invoice={printInv}
+          customer={customers.find((c) => c.id === printInv.customerId)}
+          branch={branches.find((b) => b.id === printInv.branchId)}
+          pkg={packages.find(
+            (p) => p.id === customers.find((c) => c.id === printInv.customerId)?.packageId
+          )}
+          onClose={() => setPrintInv(null)}
+        />
       )}
     </div>
   );
@@ -383,6 +473,14 @@ export const ExpensesView: React.FC<{
     expenseDate: new Date().toISOString().slice(0, 10),
   });
 
+  const [editingExpId, setEditingExpId] = useState<number | null>(null);
+  const [expDraft, setExpDraft] = useState({
+    category: 'Maintenance' as ExpenseCategory,
+    description: '',
+    amount: 0,
+    expenseDate: '',
+  });
+
   const pl = computeBranchProfitLoss(
     invoices,
     expenses,
@@ -400,6 +498,22 @@ export const ExpensesView: React.FC<{
       activeUser.id
     );
     setForm({ ...form, description: '', amount: '' });
+    await onRefresh();
+  };
+
+  const handleSaveExp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingExpId) return;
+    await apiRequest(`/api/expenses/${editingExpId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ ...expDraft, amount: Number(expDraft.amount) }),
+    });
+    setEditingExpId(null);
+    await onRefresh();
+  };
+
+  const handleDeleteExp = async (id: number) => {
+    await apiRequest(`/api/expenses/${id}`, { method: 'DELETE' });
     await onRefresh();
   };
 
@@ -496,6 +610,47 @@ export const ExpensesView: React.FC<{
         </button>
       </form>
 
+      {editingExpId !== null && (
+        <form
+          onSubmit={handleSaveExp}
+          className="bg-amber-50/70 border border-amber-300 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
+        >
+          <select
+            value={expDraft.category}
+            onChange={(e) => setExpDraft({ ...expDraft, category: e.target.value as ExpenseCategory })}
+            className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+          >
+            {['Bandwidth', 'Salaries', 'Equipment', 'Maintenance', 'Office', 'Marketing', 'Other'].map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+          <input
+            required
+            value={expDraft.description}
+            onChange={(e) => setExpDraft({ ...expDraft, description: e.target.value })}
+            className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg sm:col-span-2"
+          />
+          <input
+            required
+            type="number"
+            min={1}
+            value={expDraft.amount}
+            onChange={(e) => setExpDraft({ ...expDraft, amount: Number(e.target.value) })}
+            className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+          />
+          <div className="flex gap-2">
+            <button type="submit" className="px-3 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer">
+              Save
+            </button>
+            <button type="button" onClick={() => setEditingExpId(null)} className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white cursor-pointer">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <table className="w-full text-left border-collapse text-sm">
           <thead>
@@ -506,6 +661,7 @@ export const ExpensesView: React.FC<{
               <th className="py-3 px-4">Description</th>
               <th className="py-3 px-4">Recorded By</th>
               <th className="py-3 px-4 text-right">Amount</th>
+              <th className="py-3 px-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -520,6 +676,32 @@ export const ExpensesView: React.FC<{
                 <td className="py-3 px-4 text-xs text-slate-500">{exp.recordedByName}</td>
                 <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
                   {formatCurrencyPKR(exp.amount)}
+                </td>
+                <td className="py-3 px-4 text-right whitespace-nowrap">
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingExpId(exp.id);
+                        setExpDraft({
+                          category: exp.category,
+                          description: exp.description,
+                          amount: exp.amount,
+                          expenseDate: exp.expenseDate,
+                        });
+                      }}
+                      className="px-2 py-1 text-xs border border-slate-200 rounded hover:bg-slate-100 cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteExp(exp.id)}
+                      className="px-2 py-1 text-xs text-red-700 border border-red-200 rounded hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -721,6 +903,7 @@ export const PackagesView: React.FC<{
   });
   const [editingPkg, setEditingPkg] = useState<Package | null>(null);
   const [editDraft, setEditDraft] = useState({
+    branchId: '',
     name: '',
     category: 'domestic' as 'domestic' | 'business',
     speedMbps: 10,
@@ -761,6 +944,7 @@ export const PackagesView: React.FC<{
       p.category === 'business' || (!p.category && !p.name.toLowerCase().includes('diamond'));
     setEditingPkg(p);
     setEditDraft({
+      branchId: p.branchId ? String(p.branchId) : '',
       name: p.name,
       category: isBiz ? 'business' : 'domestic',
       speedMbps: p.speedMbps,
@@ -783,6 +967,12 @@ export const PackagesView: React.FC<{
         {
           method: 'PATCH',
           body: JSON.stringify({
+            branchId:
+              activeUser.role === 'super-admin'
+                ? editDraft.branchId
+                  ? Number(editDraft.branchId)
+                  : null
+                : undefined,
             name: editDraft.name,
             category: editDraft.category,
             speedMbps: Number(editDraft.speedMbps),
@@ -804,6 +994,11 @@ export const PackagesView: React.FC<{
     } finally {
       setSavingEdit(false);
     }
+  };
+
+  const handleDeletePackage = async (id: number) => {
+    await apiRequest(`/api/packages/${id}`, { method: 'DELETE' });
+    await onRefresh();
   };
 
   return (
@@ -1020,14 +1215,33 @@ export const PackagesView: React.FC<{
               </button>
             </div>
           </div>
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={editDraft.isActive}
-              onChange={(e) => setEditDraft({ ...editDraft, isActive: e.target.checked })}
-            />
-            Visible on public website package cards
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editDraft.isActive}
+                onChange={(e) => setEditDraft({ ...editDraft, isActive: e.target.checked })}
+              />
+              Visible on public website package cards
+            </label>
+            {activeUser.role === 'super-admin' && (
+              <div className="flex items-center gap-2">
+                <label className="text-[11px] font-semibold text-slate-700">Branch Scope:</label>
+                <select
+                  value={editDraft.branchId}
+                  onChange={(e) => setEditDraft({ ...editDraft, branchId: e.target.value })}
+                  className="px-2.5 py-1 text-xs bg-white border border-slate-300 rounded-lg"
+                >
+                  <option value="">Global (All Branches)</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={String(b.id)}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
         </form>
       )}
 
@@ -1064,15 +1278,22 @@ export const PackagesView: React.FC<{
                     )}
                   </td>
                   <td className="py-3 px-4 text-xs">
-                    <span
-                      className={`inline-flex px-2 py-0.5 rounded font-semibold ${
-                        isBiz
-                          ? 'bg-slate-900 text-amber-300'
-                          : 'bg-amber-50 text-amber-800 border border-amber-200'
-                      }`}
-                    >
-                      {isBiz ? 'Business' : 'Domestic'}
-                    </span>
+                    <div className="flex flex-col gap-1 items-start">
+                      <span
+                        className={`inline-flex px-2 py-0.5 rounded font-semibold ${
+                          isBiz
+                            ? 'bg-slate-900 text-amber-300'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}
+                      >
+                        {isBiz ? 'Business' : 'Domestic'}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500">
+                        {p.branchId
+                          ? branches.find((b) => b.id === p.branchId)?.code ?? `Branch #${p.branchId}`
+                          : 'GLOBAL'}
+                      </span>
+                    </div>
                   </td>
                   <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
                     {p.speedMbps} Mbps
@@ -1085,13 +1306,22 @@ export const PackagesView: React.FC<{
                   </td>
                   {canManage && (
                     <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(p)}
-                        className="px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
-                      >
-                        Edit Card
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(p)}
+                          className="px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePackage(p.id)}
+                          className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </td>
                   )}
                 </tr>

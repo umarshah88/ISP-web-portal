@@ -1,10 +1,13 @@
 import React from 'react';
 import {
+  Building2,
   CheckCircle2,
+  User as UserIcon,
   XCircle,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { computeBranchProfitLoss, formatCurrencyPKR } from '../shared/ispRules';
+import { BandwidthUsageCharts } from './BandwidthUsageCharts';
 import type {
   AuditLog,
   Branch,
@@ -41,10 +44,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   invoices,
   expenses,
   complaints,
-  salesLeads,
-  pendingUsers,
-  radiusSessions,
-  auditLogs,
+  salesLeads = [],
+  pendingUsers = [],
+  radiusSessions = [],
+  auditLogs = [],
   enabledModules,
   onRefresh,
   onNavigate,
@@ -72,8 +75,49 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     await onRefresh();
   };
 
+  const activeBranch =
+    activeUser.branchId !== null
+      ? branches.find((b) => b.id === activeUser.branchId)
+      : undefined;
+
   return (
     <div className="space-y-6">
+      {/* Welcome Banner with Branch Identity */}
+      <div className="bg-slate-900 text-white rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 border border-slate-800">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-full bg-slate-800 border border-slate-700 overflow-hidden flex items-center justify-center shrink-0">
+            {activeUser.avatarDataUrl ? (
+              <img
+                src={activeUser.avatarDataUrl}
+                alt={activeUser.name}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <UserIcon className="w-6 h-6 text-amber-300" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-mono text-amber-300 flex items-center gap-1.5">
+              <Building2 className="w-3.5 h-3.5 shrink-0" />
+              {activeBranch
+                ? `${activeBranch.name} (${activeBranch.prefix}) · ${activeBranch.city}`
+                : 'Central HQ · All Branches'}
+            </div>
+            <h2 className="font-display text-xl font-bold truncate">
+              Welcome, {activeUser.name}
+            </h2>
+          </div>
+        </div>
+        <div className="text-right text-xs text-slate-300">
+          <div className="uppercase tracking-wider font-mono text-[11px] text-slate-400">
+            Role Scope
+          </div>
+          <div className="font-semibold text-white mt-0.5">
+            {activeUser.role.replace('-', ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+          </div>
+        </div>
+      </div>
+
       {/* Top KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -175,6 +219,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Network Bandwidth Consumption Graphs */}
+      <BandwidthUsageCharts
+        sessions={radiusSessions}
+        title={
+          activeUser.role === 'super-admin'
+            ? 'Network Bandwidth Consumption'
+            : 'Branch Bandwidth Consumption'
+        }
+        subtitle="Aggregate daily and monthly downstream/upstream traffic across visible RADIUS accounting sessions."
+      />
 
       {/* Branch Isolation & Financial Comparison */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">

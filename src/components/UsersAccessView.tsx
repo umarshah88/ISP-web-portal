@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Check, KeyRound, Plus, Shield, UserPlus, X } from 'lucide-react';
+import { Check, KeyRound, Pencil, Plus, Shield, Trash2, UserPlus, X } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import { STAFF_ROLE_LABELS } from '../shared/ispRules';
 import type { Branch, User, UserRole } from '../shared/types';
 
 interface UsersAccessViewProps {
@@ -35,6 +36,15 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
 
   const [resetUserId, setResetUserId] = useState<number | null>(null);
   const [resetPassword, setResetPassword] = useState('');
+  const [editingUserId, setEditingUserId] = useState<number | null>(null);
+  const [editUser, setEditUser] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    role: 'sales-staff' as UserRole,
+    branchId: effectiveBranchId ?? branches[0]?.id ?? 1,
+    password: '',
+  });
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -108,10 +118,69 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
   const handleApprove = async (userId: number, approve: boolean) => {
     setNotice(null);
     setErrorMsg(null);
-    await apiRequest(`/api/users/${userId}/${approve ? 'approve' : 'reject'}`, {
-      method: 'POST',
+    try {
+      await apiRequest(`/api/users/${userId}/${approve ? 'approve' : 'reject'}`, {
+        method: 'POST',
+      });
+      setNotice(approve ? 'Customer approved.' : 'Customer rejected.');
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Approval action failed.');
+    }
+  };
+
+  const openEditUser = (u: User) => {
+    setEditingUserId(u.id);
+    setResetUserId(null);
+    setEditUser({
+      name: u.name,
+      email: u.email,
+      phone: u.phone || '',
+      role: u.role,
+      branchId: u.branchId ?? effectiveBranchId ?? branches[0]?.id ?? 1,
+      password: '',
     });
-    await onRefresh();
+    setErrorMsg(null);
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUserId) return;
+    setNotice(null);
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      await apiRequest(`/api/users/${editingUserId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editUser.name.trim(),
+          email: editUser.email.trim().toLowerCase(),
+          phone: editUser.phone.trim(),
+          role: editUser.role,
+          branchId: editUser.role === 'super-admin' ? null : editUser.branchId,
+          password: editUser.password || undefined,
+        }),
+      });
+      setEditingUserId(null);
+      setNotice('User account updated.');
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to update user.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteUser = async (u: User) => {
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      await apiRequest(`/api/users/${u.id}`, { method: 'DELETE' });
+      setNotice(`Deleted user account ${u.email}.`);
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete user.');
+    }
   };
 
   return (
@@ -180,7 +249,8 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
               </>
             )}
             <option value="sales-staff">Sales Staff</option>
-            <option value="technical-staff">Technical NOC Staff</option>
+            <option value="technical-staff">NOC Engineer</option>
+            <option value="maintenance-staff">Maintenance Staff</option>
           </select>
 
           {role !== 'super-admin' && (
@@ -304,6 +374,98 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         </form>
       )}
 
+      {/* Edit User Inline Form */}
+      {editingUserId !== null && (
+        <form
+          onSubmit={handleSaveEditUser}
+          className="bg-amber-50/70 border border-amber-300 rounded-xl p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-sm font-bold text-slate-900">
+              Edit User Account #{editingUserId}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setEditingUserId(null)}
+              className="text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              required
+              value={editUser.name}
+              onChange={(e) => setEditUser({ ...editUser, name: e.target.value })}
+              placeholder="Full Name"
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+            />
+            <input
+              required
+              type="email"
+              value={editUser.email}
+              onChange={(e) => setEditUser({ ...editUser, email: e.target.value })}
+              placeholder="Email / Login Username"
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+            />
+            <input
+              value={editUser.phone}
+              onChange={(e) => setEditUser({ ...editUser, phone: e.target.value })}
+              placeholder="Phone"
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+            />
+            {editUser.role !== 'customer' && (
+              <select
+                value={editUser.role}
+                onChange={(e) => setEditUser({ ...editUser, role: e.target.value as UserRole })}
+                className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+              >
+                {effectiveRole === 'super-admin' && (
+                  <>
+                    <option value="super-admin">Super Admin (HQ)</option>
+                    <option value="branch-manager">Branch Manager</option>
+                  </>
+                )}
+                <option value="sales-staff">Sales Staff</option>
+                <option value="technical-staff">NOC Engineer</option>
+                <option value="maintenance-staff">Maintenance Staff</option>
+              </select>
+            )}
+            {editUser.role !== 'super-admin' && (
+              <select
+                value={editUser.branchId}
+                disabled={effectiveRole !== 'super-admin'}
+                onChange={(e) => setEditUser({ ...editUser, branchId: Number(e.target.value) })}
+                className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg disabled:bg-slate-100"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.prefix})
+                  </option>
+                ))}
+              </select>
+            )}
+            <input
+              type="password"
+              minLength={8}
+              value={editUser.password}
+              onChange={(e) => setEditUser({ ...editUser, password: e.target.value })}
+              placeholder="New password (optional)"
+              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer"
+            >
+              {busy ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* Scoped User Directory */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -338,7 +500,9 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                       <div className="font-medium text-slate-900">{u.name}</div>
                       <div className="font-mono text-xs text-slate-500">{u.email}</div>
                     </td>
-                    <td className="py-3 px-4 text-xs font-mono text-slate-700">{u.role}</td>
+                    <td className="py-3 px-4 text-xs font-medium text-slate-700">
+                      {u.role === 'customer' ? 'Customer' : STAFF_ROLE_LABELS[u.role] ?? u.role}
+                    </td>
                     <td className="py-3 px-4 text-xs text-slate-600">
                       {branch ? `${branch.name} (${branch.code})` : 'Global HQ'}
                     </td>
@@ -356,24 +520,41 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       {canManageTarget && (
-                        <div className="inline-flex items-center gap-2">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditUser(u)}
+                            className="px-2 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Pencil className="w-3 h-3" /> Edit
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
                               setResetUserId(u.id);
+                              setEditingUserId(null);
                               setResetPassword('');
                             }}
-                            className="px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1"
+                            className="px-2 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1"
                           >
-                            <KeyRound className="w-3 h-3" /> Set Password
+                            <KeyRound className="w-3 h-3" /> Password
                           </button>
                           {u.id !== activeUser.id && u.approvalStatus === 'approved' && (
                             <button
                               type="button"
                               onClick={() => handleToggleStatus(u)}
-                              className="px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
+                              className="px-2 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
                             >
                               {u.isActive ? 'Disable' : 'Enable'}
+                            </button>
+                          )}
+                          {u.id !== activeUser.id && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(u)}
+                              className="px-2 py-1 text-xs font-medium text-red-700 border border-red-200 rounded-md hover:bg-red-50 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3 h-3" /> Delete
                             </button>
                           )}
                         </div>
