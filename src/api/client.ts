@@ -12,7 +12,11 @@ import type {
   InventoryItem,
   Invoice,
   NcrRequest,
+  NewsAnnouncement,
   Package,
+  PackageChangeRequest,
+  PaymentRecord,
+  PortalNotification,
   PortalType,
   Project,
   RadiusNasDevice,
@@ -81,6 +85,10 @@ export interface BootstrapPayload {
   apiKeys: ApiKeyRecord[];
   auditLogs: AuditLog[];
   ncrRequests?: NcrRequest[];
+  packageChangeRequests?: PackageChangeRequest[];
+  paymentRecords?: PaymentRecord[];
+  newsAnnouncements?: NewsAnnouncement[];
+  portalNotifications?: PortalNotification[];
   assignableStaff?: Array<{ id: number; name: string; role: string; branchId: number | null }>;
   siteCms?: SiteCmsConfig;
 }

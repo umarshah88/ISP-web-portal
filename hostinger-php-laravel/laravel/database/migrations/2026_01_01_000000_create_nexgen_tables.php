@@ -87,6 +87,18 @@ return new class extends Migration {
             $table->longText('cnic_back_data_url')->nullable();
             $table->enum('auth_provider', ['local', 'google'])->default('local');
             $table->string('google_uid', 128)->nullable()->index();
+            $table->decimal('gps_lat', 10, 7)->nullable();
+            $table->decimal('gps_lng', 10, 7)->nullable();
+            $table->decimal('gps_accuracy_meters', 8, 2)->nullable();
+            $table->string('gps_captured_at', 64)->nullable();
+            $table->unsignedBigInteger('created_by_user_id')->nullable();
+            $table->string('created_by_name', 160)->nullable();
+            $table->string('created_by_role', 64)->nullable();
+            $table->enum('approval_state', ['approved', 'pending_approval', 'rejected'])->default('approved');
+            $table->unsignedBigInteger('approved_by_user_id')->nullable();
+            $table->string('approved_by_name', 160)->nullable();
+            $table->string('approved_at', 64)->nullable();
+            $table->text('rejection_reason')->nullable();
             $table->timestamps();
         });
 
@@ -213,6 +225,14 @@ return new class extends Migration {
             $table->string('assigned_to_name', 160)->default('');
             $table->text('staff_remarks')->nullable();
             $table->text('internal_notes')->nullable();
+            $table->decimal('gps_lat', 10, 7)->nullable();
+            $table->decimal('gps_lng', 10, 7)->nullable();
+            $table->decimal('gps_accuracy_meters', 8, 2)->nullable();
+            $table->string('gps_captured_at', 64)->nullable();
+            $table->unsignedBigInteger('submitted_by_user_id')->nullable();
+            $table->string('submitted_by_name', 160)->nullable();
+            $table->string('submitted_by_role', 64)->nullable();
+            $table->enum('approval_state', ['approved', 'pending_approval', 'rejected'])->default('approved');
             $table->json('updates_json')->nullable();
             $table->timestamps();
         });
@@ -306,13 +326,84 @@ return new class extends Migration {
             $table->text('setting_value');
             $table->timestamps();
         });
+
+        Schema::create('package_change_requests', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('branch_id')->constrained('branches');
+            $table->foreignId('customer_id')->constrained('customers')->cascadeOnDelete();
+            $table->unsignedBigInteger('from_package_id');
+            $table->string('from_package_name', 160);
+            $table->decimal('from_package_price', 12, 2);
+            $table->unsignedBigInteger('to_package_id');
+            $table->string('to_package_name', 160);
+            $table->decimal('to_package_price', 12, 2);
+            $table->enum('change_type', ['upgrade', 'downgrade', 'switch'])->default('upgrade');
+            $table->integer('days_remaining')->default(0);
+            $table->integer('cycle_days')->default(30);
+            $table->decimal('prorated_charge', 12, 2)->default(0);
+            $table->decimal('credit_amount', 12, 2)->default(0);
+            $table->enum('payment_provider', ['easypaisa', 'jazzcash', 'bank'])->default('easypaisa');
+            $table->string('account_identifier', 128)->default('');
+            $table->enum('gateway_mode', ['live', 'sandbox_awaiting_gateway'])->default('sandbox_awaiting_gateway');
+            $table->string('mpin_request_ref', 128)->index();
+            $table->enum('status', ['pending_mpin', 'approved', 'rejected', 'credit_applied'])->default('pending_mpin');
+            $table->text('status_note')->nullable();
+            $table->dateTime('requested_at');
+            $table->dateTime('responded_at')->nullable();
+        });
+
+        Schema::create('payment_records', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('branch_id')->constrained('branches');
+            $table->foreignId('customer_id')->constrained('customers')->cascadeOnDelete();
+            $table->unsignedBigInteger('invoice_id')->nullable();
+            $table->unsignedBigInteger('package_change_id')->nullable();
+            $table->enum('purpose', ['invoice_payment', 'package_upgrade', 'package_downgrade_credit', 'manual_adjustment'])->default('invoice_payment');
+            $table->decimal('amount', 12, 2);
+            $table->string('method', 32);
+            $table->string('account_identifier', 128)->nullable();
+            $table->string('transaction_ref', 128)->index();
+            $table->enum('status', ['pending_mpin', 'completed', 'credited', 'failed'])->default('completed');
+            $table->text('notes')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('news_announcements', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('branch_id')->nullable()->constrained('branches')->nullOnDelete();
+            $table->string('title', 180);
+            $table->text('message');
+            $table->enum('audience', ['all', 'managers', 'staff', 'customers', 'staff_and_customers'])->default('all');
+            $table->enum('severity', ['info', 'update', 'alert', 'maintenance'])->default('info');
+            $table->unsignedBigInteger('created_by_user_id');
+            $table->string('created_by_name', 160);
+            $table->string('created_by_role', 64);
+            $table->boolean('is_active')->default(true)->index();
+            $table->date('expires_at')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('portal_notifications', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('branch_id')->nullable()->constrained('branches')->nullOnDelete();
+            $table->unsignedBigInteger('target_user_id')->nullable();
+            $table->unsignedBigInteger('target_customer_id')->nullable();
+            $table->string('target_role', 48)->default('all');
+            $table->string('title', 180);
+            $table->text('body');
+            $table->string('category', 48)->default('system');
+            $table->string('link_view', 64)->nullable();
+            $table->json('read_by_json')->nullable();
+            $table->timestamps();
+        });
     }
 
     public function down(): void
     {
         foreach ([
-            'app_settings', 'cms_revisions', 'site_cms', 'audit_logs',
-            'radius_nas_devices', 'projects', 'sales_leads', 'ncr_requests',
+            'portal_notifications', 'news_announcements', 'payment_records',
+            'package_change_requests', 'app_settings', 'cms_revisions', 'site_cms',
+            'audit_logs', 'radius_nas_devices', 'projects', 'sales_leads', 'ncr_requests',
             'complaint_messages', 'complaints', 'inventory_items', 'expenses',
             'invoices', 'auth_sessions', 'users', 'customers',
             'coverage_areas', 'packages', 'branches',

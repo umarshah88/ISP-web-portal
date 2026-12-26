@@ -401,7 +401,7 @@ export const PublicSubpages: React.FC<PublicSubpagesProps> = ({
                     <div className="px-5 pb-5">
                       <button
                         type="button"
-                        onClick={() => onStartRegistration(pkg.branchId, pkg.id)}
+                        onClick={() => onStartRegistration(pkg.branchId ?? chosenBranchId, pkg.id)}
                         className={`w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
                           isBiz
                             ? 'bg-slate-950 text-white hover:bg-slate-800'

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -40,6 +40,7 @@ interface PublicWebsiteProps {
   onSelectBranchPage?: (branchCode: string) => void;
   onEnterWorkspace: (portal: PortalType, branchCode?: string) => void;
   onRegistered: () => Promise<void>;
+  externalRegPreselect?: { branchId: number; packageId?: number; areaNote?: string } | null;
 }
 
 const DOING_ICONS = {
@@ -67,6 +68,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
   onSelectBranchPage,
   onEnterWorkspace,
   onRegistered,
+  externalRegPreselect,
 }) => {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -75,9 +77,19 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
     packageId: number;
     areaNote?: string;
   }>({
-    branchId: branches[0]?.id ?? 1,
-    packageId: packages[0]?.id ?? 1,
+    branchId: externalRegPreselect?.branchId ?? branches[0]?.id ?? 1,
+    packageId: externalRegPreselect?.packageId ?? packages[0]?.id ?? 1,
+    areaNote: externalRegPreselect?.areaNote,
   });
+
+  useEffect(() => {
+    if (!externalRegPreselect) return;
+    setRegPreselect({
+      branchId: externalRegPreselect.branchId,
+      packageId: externalRegPreselect.packageId ?? packages[0]?.id ?? 1,
+      areaNote: externalRegPreselect.areaNote,
+    });
+  }, [externalRegPreselect, packages]);
 
   const activeBranchesCount = branches.filter((b) => b.isActive).length || branches.length;
   const totalPremisesCovered = coverageAreas.reduce(

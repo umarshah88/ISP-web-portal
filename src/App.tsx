@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   LayoutTemplate,
   LogOut,
+  Megaphone,
   Menu,
   MessageSquare,
   Package as PackageIcon,
@@ -59,6 +60,9 @@ import { WebsiteCmsView } from './components/WebsiteCmsView';
 import { BranchPublicPage } from './components/BranchPublicPage';
 import { MyProfileModal } from './components/MyProfileModal';
 import { InstallWizardView } from './components/InstallWizardView';
+import { NewsTickerBar } from './components/NewsTickerBar';
+import { NewsManagerView } from './components/NewsManagerView';
+import { NotificationCenter } from './components/NotificationCenter';
 import {
   getDedicatedBranchPath,
   getPublicPagePath,
@@ -92,6 +96,7 @@ interface NavItem {
   permission?: PermissionKey;
   moduleKey?: BranchModuleKey;
   superAdminOnly?: boolean;
+  managerOrAdminOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -120,6 +125,12 @@ const NAV_ITEMS: NavItem[] = [
     icon: Settings,
     permission: 'integrations.manage',
     moduleKey: 'branches',
+  },
+  {
+    id: 'news',
+    label: 'News & Alerts',
+    icon: Megaphone,
+    managerOrAdminOnly: true,
   },
   {
     id: 'cms',
@@ -254,6 +265,11 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [externalRegPreselect, setExternalRegPreselect] = useState<{
+    branchId: number;
+    packageId?: number;
+    areaNote?: string;
+  } | null>(null);
 
   useEffect(() => {
     const onQuotaExceeded = () => setMapsQuotaExceeded(true);
@@ -495,6 +511,17 @@ export default function App() {
                 dedicatedBranchCode: null,
               })
             }
+            onRequestConnection={(branchId, packageId, areaNote) => {
+              setExternalRegPreselect({ branchId, packageId, areaNote });
+              navigateTo({
+                surface: 'public',
+                publicPage: 'register',
+                portal: 'super-admin',
+                entry: 'admin',
+                branchCode: matchedBranch?.code || 'MAIN',
+                dedicatedBranchCode: null,
+              });
+            }}
           />
           <OfflineIndicator />
         </>
@@ -510,6 +537,7 @@ export default function App() {
           branches={siteData.publicBranches}
           packages={siteData.publicPackages}
           coverageAreas={siteData.publicCoverageAreas}
+          externalRegPreselect={externalRegPreselect}
           onNavigatePage={(slug) =>
             navigateTo({
               surface: 'public',
@@ -642,6 +670,9 @@ export default function App() {
   const enabledModules = data.enabledModules ?? ALL_BRANCH_MODULE_KEYS;
   const visibleNav = NAV_ITEMS.filter((item) => {
     if (item.superAdminOnly && effectiveRole !== 'super-admin') return false;
+    if (item.managerOrAdminOnly && effectiveRole !== 'super-admin' && effectiveRole !== 'branch-manager') {
+      return false;
+    }
     if (item.permission && !hasPermission(effectiveRole, item.permission)) return false;
     if (effectiveRole !== 'super-admin' && item.moduleKey) {
       return enabledModules.includes(item.moduleKey);
@@ -803,6 +834,14 @@ export default function App() {
               </div>
             )}
 
+            <NotificationCenter
+              activeUserId={data.activeUser.id}
+              initialNotifications={data.portalNotifications ?? []}
+              onNavigateView={(view) => {
+                if (data.portalType !== 'customer') setActiveTab(view);
+              }}
+            />
+
             <button
               type="button"
               onClick={() => setProfileModalOpen(true)}
@@ -905,6 +944,8 @@ export default function App() {
           </div>
         </header>
 
+        <NewsTickerBar announcements={data.newsAnnouncements ?? []} />
+
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
           {data.portalType === 'customer' ? (
             <CustomerPortal
@@ -914,6 +955,9 @@ export default function App() {
               branches={data.publicBranches}
               packages={data.publicPackages}
               invoices={data.invoices}
+              paymentRecords={data.paymentRecords ?? []}
+              packageChangeRequests={data.packageChangeRequests ?? []}
+              auditLogs={data.auditLogs ?? []}
               complaints={data.complaints}
               complaintMessages={data.complaintMessages}
               radiusSessions={data.radiusSessions}
@@ -1069,6 +1113,14 @@ export default function App() {
                   onRefresh={fetchBootstrap}
                 />
               )}
+              {currentNav?.id === 'news' &&
+                (effectiveRole === 'super-admin' || effectiveRole === 'branch-manager') && (
+                  <NewsManagerView
+                    activeUser={effectiveUser}
+                    branches={data.branches}
+                    onRefresh={fetchBootstrap}
+                  />
+                )}
               {currentNav?.id === 'cms' && effectiveRole === 'super-admin' && (
                 <WebsiteCmsView
                   initialCms={data.siteCms ?? siteData.siteCms}
@@ -1087,7 +1139,11 @@ export default function App() {
                 />
               )}
               {currentNav?.id === 'ai' && (
-                <AiCopilotView activeUser={effectiveUser} onRefresh={fetchBootstrap} />
+                <AiCopilotView
+                  activeUser={effectiveUser}
+                  branches={data.branches}
+                  onRefresh={fetchBootstrap}
+                />
               )}
             </>
           )}

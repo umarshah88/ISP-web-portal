@@ -450,4 +450,87 @@ CREATE TABLE IF NOT EXISTS `app_settings` (
   PRIMARY KEY (`setting_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `package_change_requests` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `customer_id` BIGINT UNSIGNED NOT NULL,
+  `from_package_id` BIGINT UNSIGNED NOT NULL,
+  `from_package_name` VARCHAR(200) NOT NULL,
+  `from_package_price` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `to_package_id` BIGINT UNSIGNED NOT NULL,
+  `to_package_name` VARCHAR(200) NOT NULL,
+  `to_package_price` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `change_type` ENUM('upgrade','downgrade','lateral') NOT NULL DEFAULT 'upgrade',
+  `days_remaining` INT UNSIGNED NOT NULL DEFAULT 30,
+  `cycle_days` INT UNSIGNED NOT NULL DEFAULT 30,
+  `prorated_charge` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `credit_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `payment_provider` ENUM('easypaisa','jazzcash','bank') NOT NULL DEFAULT 'easypaisa',
+  `account_identifier` VARCHAR(120) NOT NULL DEFAULT '',
+  `gateway_mode` ENUM('live','sandbox_awaiting_gateway') NOT NULL DEFAULT 'sandbox_awaiting_gateway',
+  `mpin_request_ref` VARCHAR(120) NOT NULL,
+  `status` ENUM('pending_mpin','approved','rejected','expired','credit_applied') NOT NULL DEFAULT 'pending_mpin',
+  `status_note` TEXT NULL,
+  `requested_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `responded_at` DATETIME NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_pcr_branch` (`branch_id`),
+  KEY `idx_pcr_customer` (`customer_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `payment_records` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `customer_id` BIGINT UNSIGNED NOT NULL,
+  `invoice_id` BIGINT UNSIGNED NULL,
+  `invoice_number` VARCHAR(80) NULL,
+  `package_change_id` BIGINT UNSIGNED NULL,
+  `purpose` ENUM('invoice','package_upgrade','package_downgrade_credit','manual') NOT NULL DEFAULT 'invoice',
+  `amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `method` VARCHAR(32) NOT NULL DEFAULT 'easypaisa',
+  `account_identifier` VARCHAR(120) NULL,
+  `transaction_ref` VARCHAR(120) NOT NULL,
+  `status` ENUM('completed','pending_mpin','failed','credited') NOT NULL DEFAULT 'completed',
+  `notes` TEXT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_pay_branch` (`branch_id`),
+  KEY `idx_pay_customer` (`customer_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `news_announcements` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `branch_id` BIGINT UNSIGNED NULL,
+  `title` VARCHAR(160) NOT NULL,
+  `message` TEXT NOT NULL,
+  `audience` ENUM('all','managers','staff','customers','staff_and_customers') NOT NULL DEFAULT 'all',
+  `severity` ENUM('info','update','alert','maintenance') NOT NULL DEFAULT 'info',
+  `created_by_user_id` BIGINT UNSIGNED NOT NULL,
+  `created_by_name` VARCHAR(160) NOT NULL,
+  `created_by_role` VARCHAR(40) NOT NULL,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `expires_at` DATETIME NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_news_branch` (`branch_id`),
+  KEY `idx_news_audience` (`audience`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `portal_notifications` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `branch_id` BIGINT UNSIGNED NULL,
+  `target_user_id` BIGINT UNSIGNED NULL,
+  `target_customer_id` BIGINT UNSIGNED NULL,
+  `target_role` ENUM('all','super-admin','branch-manager','staff','customer') NOT NULL DEFAULT 'all',
+  `title` VARCHAR(160) NOT NULL,
+  `body` TEXT NOT NULL,
+  `category` VARCHAR(32) NOT NULL DEFAULT 'system',
+  `link_view` VARCHAR(64) NULL,
+  `read_by_json` JSON NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_notif_branch` (`branch_id`),
+  KEY `idx_notif_role` (`target_role`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 SET FOREIGN_KEY_CHECKS = 1;

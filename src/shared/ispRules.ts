@@ -9,9 +9,11 @@ import type {
   Invoice,
   NasRateLimitMode,
   NasVendor,
+  NewsAnnouncement,
   Package,
   PermissionKey,
   PortalEntryType,
+  PortalNotification,
   PortalType,
   RadiusNasDevice,
   RadiusSession,
@@ -319,6 +321,7 @@ const ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
     'leads.view',
     'leads.manage',
     'projects.view',
+    'ai.copilot',
   ],
   'technical-staff': [
     'customers.view',
@@ -328,6 +331,7 @@ const ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
     'complaints.manage',
     'projects.view',
     'projects.manage',
+    'ai.copilot',
   ],
   'maintenance-staff': [
     'customers.view',
@@ -337,6 +341,7 @@ const ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
     'complaints.manage',
     'projects.view',
     'projects.manage',
+    'ai.copilot',
   ],
   customer: ['packages.view', 'invoices.view', 'invoices.pay', 'complaints.view'],
 };
@@ -743,3 +748,213 @@ export const FIXED_HQ_COMPANY_DETAILS = {
   email: 'info@nexgentele.com',
   ntn: 'NTN 7542547',
 } as const;
+
+export function isStaffRole(role: UserRole): boolean {
+  return (
+    role === 'sales-staff' ||
+    role === 'technical-staff' ||
+    role === 'maintenance-staff'
+  );
+}
+
+const SAFE_SUFFIX_PATTERN = /^[A-Za-z0-9._@#!-]{3,28}$/;
+
+export function normalizePrefixBase(prefix: string): string {
+  const clean = prefix.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').replace(/-+$/, '');
+  return clean || 'NGT';
+}
+
+export function validateAndFormatPrefixedUserId(
+  prefix: string,
+  rawInput: string
+): { valid: boolean; value: string; suffix: string; error?: string } {
+  const base = normalizePrefixBase(prefix);
+  const fullPrefix = `${base}-`;
+  const trimmed = String(rawInput ?? '').trim();
+  if (!trimmed) {
+    return { valid: false, value: '', suffix: '', error: 'User ID cannot be empty.' };
+  }
+  const suffix = trimmed.toUpperCase().startsWith(fullPrefix)
+    ? trimmed.slice(fullPrefix.length)
+    : trimmed;
+
+  if (!SAFE_SUFFIX_PATTERN.test(suffix)) {
+    return {
+      valid: false,
+      value: '',
+      suffix,
+      error:
+        'Suffix must be 3–28 characters using letters, numbers, or safe special characters (. _ - @ # !). No spaces allowed.',
+    };
+  }
+  return {
+    valid: true,
+    value: `${fullPrefix}${suffix}`,
+    suffix,
+  };
+}
+
+export function generateRandomPrefixedUserId(prefix: string, length = 8): string {
+  const base = normalizePrefixBase(prefix);
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const specials = '._-@#!';
+  const pool = upper + lower + digits + specials;
+  const targetLen = Math.max(5, Math.min(20, length));
+
+  const pick = (chars: string) => chars[Math.floor(Math.random() * chars.length)];
+  const result = [pick(upper), pick(lower), pick(digits), pick(specials)];
+  while (result.length < targetLen) {
+    result.push(pick(pool));
+  }
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = result[i];
+    result[i] = result[j];
+    result[j] = tmp;
+  }
+  return `${base}-${result.join('')}`;
+}
+
+export interface ProratedChangeBreakdown {
+  changeType: 'upgrade' | 'downgrade' | 'lateral';
+  daysRemaining: number;
+  cycleDays: number;
+  oldDailyRate: number;
+  newDailyRate: number;
+  unusedCurrentValue: number;
+  newRemainingCost: number;
+  netDelta: number;
+  proratedCharge: number;
+  creditAmount: number;
+}
+
+export function calculateProratedPackageChange(
+  currentPrice: number,
+  newPrice: number,
+  radiusExpiryIso: string | undefined,
+  cycleDays = 30,
+  referenceDate = new Date()
+): ProratedChangeBreakdown {
+  const safeCycle = Math.max(1, Math.round(Number(cycleDays) || 30));
+  const safeCurrent = Math.max(0, Number(currentPrice) || 0);
+  const safeNew = Math.max(0, Number(newPrice) || 0);
+
+  let daysRemaining = safeCycle;
+  if (radiusExpiryIso) {
+    const expiry = new Date(
+      radiusExpiryIso.includes('T') ? radiusExpiryIso : `${radiusExpiryIso}T23:59:59Z`
+    );
+    if (!Number.isNaN(expiry.getTime())) {
+      const diffMs = expiry.getTime() - referenceDate.getTime();
+      if (diffMs > 0) {
+        daysRemaining = Math.min(safeCycle, Math.max(1, Math.ceil(diffMs / 86_400_000)));
+      }
+    }
+  }
+
+  const oldDailyRate = safeCurrent / safeCycle;
+  const newDailyRate = safeNew / safeCycle;
+  const unusedCurrentValue = Math.round(oldDailyRate * daysRemaining);
+  const newRemainingCost = Math.round(newDailyRate * daysRemaining);
+  const netDelta = newRemainingCost - unusedCurrentValue;
+
+  let changeType: 'upgrade' | 'downgrade' | 'lateral' = 'lateral';
+  if (safeNew > safeCurrent) changeType = 'upgrade';
+  else if (safeNew < safeCurrent) changeType = 'downgrade';
+
+  return {
+    changeType,
+    daysRemaining,
+    cycleDays: safeCycle,
+    oldDailyRate: Math.round(oldDailyRate * 100) / 100,
+    newDailyRate: Math.round(newDailyRate * 100) / 100,
+    unusedCurrentValue,
+    newRemainingCost,
+    netDelta,
+    proratedCharge: netDelta > 0 ? netDelta : 0,
+    creditAmount: netDelta < 0 ? Math.abs(netDelta) : 0,
+  };
+}
+
+export function validateGpsCoordinates(
+  lat: unknown,
+  lng: unknown
+): { valid: boolean; lat: number | null; lng: number | null } {
+  if (lat === null || lat === undefined || lat === '' || lng === null || lng === undefined || lng === '') {
+    return { valid: true, lat: null, lng: null };
+  }
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) {
+    return { valid: false, lat: null, lng: null };
+  }
+  if (nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) {
+    return { valid: false, lat: null, lng: null };
+  }
+  return {
+    valid: true,
+    lat: Math.round(nLat * 1_000_000) / 1_000_000,
+    lng: Math.round(nLng * 1_000_000) / 1_000_000,
+  };
+}
+
+export function filterNewsForUser(
+  items: NewsAnnouncement[],
+  user: { role: UserRole; branchId: number | null },
+  now = new Date()
+): NewsAnnouncement[] {
+  const nowMs = now.getTime();
+  return items
+    .filter((item) => {
+      if (!item.isActive) return false;
+      if (item.expiresAt) {
+        const exp = new Date(item.expiresAt);
+        if (!Number.isNaN(exp.getTime()) && exp.getTime() < nowMs) return false;
+      }
+      if (user.role === 'super-admin') return true;
+      if (item.branchId !== null && item.branchId !== user.branchId) return false;
+
+      if (user.role === 'branch-manager') {
+        return item.audience === 'all' || item.audience === 'managers';
+      }
+      if (isStaffRole(user.role)) {
+        return (
+          item.audience === 'all' ||
+          item.audience === 'staff' ||
+          item.audience === 'staff_and_customers'
+        );
+      }
+      return (
+        item.audience === 'all' ||
+        item.audience === 'customers' ||
+        item.audience === 'staff_and_customers'
+      );
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function filterNotificationsForUser(
+  items: PortalNotification[],
+  user: { id: number; role: UserRole; branchId: number | null; customerId?: number | null }
+): PortalNotification[] {
+  return items
+    .filter((n) => {
+      if (n.targetUserId !== null && n.targetUserId !== user.id) return false;
+      if (n.targetCustomerId !== null && n.targetCustomerId !== user.customerId) return false;
+      if (user.role === 'super-admin') return true;
+      if (n.branchId !== null && n.branchId !== user.branchId) return false;
+
+      if (n.targetRole === 'all') return true;
+      if (user.role === 'branch-manager') {
+        return n.targetRole === 'branch-manager' || n.targetUserId === user.id;
+      }
+      if (isStaffRole(user.role)) {
+        return n.targetRole === 'staff' || n.targetUserId === user.id;
+      }
+      return n.targetRole === 'customer' || n.targetCustomerId === user.customerId;
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+

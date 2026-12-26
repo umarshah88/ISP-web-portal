@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Home,
@@ -8,7 +8,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
-import { formatCurrencyPKR } from '../shared/ispRules';
+import { filterPackagesForBranch, formatCurrencyPKR } from '../shared/ispRules';
 import {
   NCR_PAYMENT_METHODS,
   NCR_PROVINCES,
@@ -119,20 +119,38 @@ export const NcrApplicationForm: React.FC<NcrApplicationFormProps> = ({
   const frontRef = useRef<HTMLInputElement>(null);
   const backRef = useRef<HTMLInputElement>(null);
 
-  const domesticPkgs = packages
+  useEffect(() => {
+    if (!initialBranchId && !initialPackageId && !initialAreaNote) return;
+    const matchedBranch = initialBranchId
+      ? branches.find((b) => b.id === initialBranchId)
+      : undefined;
+    setForm((prev) => ({
+      ...prev,
+      branchId: initialBranchId ? String(initialBranchId) : prev.branchId,
+      city: matchedBranch?.city || prev.city,
+      packageSelection: initialPackageId ? String(initialPackageId) : prev.packageSelection,
+      address: initialAreaNote || prev.address,
+    }));
+  }, [initialBranchId, initialPackageId, initialAreaNote, branches]);
+
+  const selectedBranchNumeric = form.branchId ? Number(form.branchId) : null;
+  const { packages: scopedActivePackages } = filterPackagesForBranch(
+    packages.filter((p) => p.isActive !== false),
+    selectedBranchNumeric,
+    { includeGlobalFallback: true }
+  );
+  const domesticPkgs = scopedActivePackages
     .filter(
       (p) =>
-        p.isActive !== false &&
-        (p.category === 'domestic' ||
-          (!p.category && p.name.toLowerCase().includes('diamond')))
+        p.category === 'domestic' ||
+        (!p.category && p.name.toLowerCase().includes('diamond'))
     )
     .sort((a, b) => a.speedMbps - b.speedMbps);
-  const businessPkgs = packages
+  const businessPkgs = scopedActivePackages
     .filter(
       (p) =>
-        p.isActive !== false &&
-        (p.category === 'business' ||
-          (!p.category && !p.name.toLowerCase().includes('diamond')))
+        p.category === 'business' ||
+        (!p.category && !p.name.toLowerCase().includes('diamond'))
     )
     .sort((a, b) => a.speedMbps - b.speedMbps);
 
@@ -499,7 +517,20 @@ export const NcrApplicationForm: React.FC<NcrApplicationFormProps> = ({
                 id="ncr-package"
                 required
                 value={form.packageSelection}
-                onChange={(e) => setForm({ ...form, packageSelection: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const picked = packages.find((p) => String(p.id) === val);
+                  const owningBranch =
+                    picked && picked.branchId !== null
+                      ? branches.find((b) => b.id === picked.branchId)
+                      : undefined;
+                  setForm((prev) => ({
+                    ...prev,
+                    packageSelection: val,
+                    branchId: owningBranch ? String(owningBranch.id) : prev.branchId,
+                    city: owningBranch ? prev.city || owningBranch.city : prev.city,
+                  }));
+                }}
                 className={inputCls}
               >
                 <option value="">Select Package</option>
@@ -508,6 +539,7 @@ export const NcrApplicationForm: React.FC<NcrApplicationFormProps> = ({
                     {domesticPkgs.map((p) => (
                       <option key={p.id} value={String(p.id)}>
                         {p.name} — {formatCurrencyPKR(p.price)}/month
+                        {p.branchId === null ? ' (Standard)' : ' (Branch Plan)'}
                       </option>
                     ))}
                   </optgroup>
@@ -517,6 +549,7 @@ export const NcrApplicationForm: React.FC<NcrApplicationFormProps> = ({
                     {businessPkgs.map((p) => (
                       <option key={p.id} value={String(p.id)}>
                         {p.name} — {formatCurrencyPKR(p.price)}/month
+                        {p.branchId === null ? ' (Standard)' : ' (Branch Plan)'}
                       </option>
                     ))}
                   </optgroup>

@@ -11,6 +11,7 @@ import type {
 } from '../shared/types';
 import { BranchModulesTab } from './BranchModulesTab';
 import { RadiusNasTab } from './RadiusNasTab';
+import { WhatsAppQrLinkPanel } from './WhatsAppQrLinkPanel';
 
 /* ================= COMMUNICATIONS VIEW (WHATSAPP + SMTP) ================= */
 export const CommunicationsView: React.FC<{
@@ -20,9 +21,11 @@ export const CommunicationsView: React.FC<{
   emailLogs: EmailLog[];
   onRefresh: () => Promise<void>;
 }> = ({ activeUser, branches, whatsappLogs, emailLogs, onRefresh }) => {
+  const isSuperAdmin = activeUser.role === 'super-admin';
   const [branchId, setBranchId] = useState<number>(activeUser.branchId ?? branches[0]?.id ?? 1);
   const [phoneNumber, setPhoneNumber] = useState('+92 301 5510290');
   const [content, setContent] = useState('');
+  const [sendFeedback, setSendFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const [simPhone, setSimPhone] = useState('+92 302 9981122');
   const [simName, setSimName] = useState('City Pharmacy & Clinic');
@@ -30,41 +33,91 @@ export const CommunicationsView: React.FC<{
     'Assalam-o-Alaikum, we need a True 30 Mbps business fiber line for our main office.'
   );
 
+  const scopedBranchId = isSuperAdmin ? branchId : (activeUser.branchId ?? branches[0]?.id ?? 1);
+  const scopedBranch = branches.find((b) => b.id === scopedBranchId);
+
   const handleSendWhatsApp = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiRequest(
-      '/api/whatsapp/send',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          branchId,
-          phoneNumber,
-          content,
-          messageType: 'chat',
-        }),
-      },
-      activeUser.id
-    );
-    setContent('');
-    await onRefresh();
+    setSendFeedback(null);
+    try {
+      const result = await apiRequest<{ status?: string }>(
+        '/api/whatsapp/send',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            branchId: scopedBranchId,
+            phoneNumber,
+            content,
+            messageType: 'chat',
+          }),
+        },
+        activeUser.id
+      );
+      setContent('');
+      setSendFeedback({
+        kind: 'ok',
+        text:
+          result?.status === 'sent'
+            ? 'Sent via linked WhatsApp Web bridge worker.'
+            : result?.status === 'failed'
+              ? 'Bridge worker rejected the message — logged as failed.'
+              : 'Queued in branch WhatsApp log. Link a live WhatsApp Web bridge URL above to transmit to real phones.',
+      });
+      await onRefresh();
+    } catch (err) {
+      setSendFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Failed to send WhatsApp message.',
+      });
+    }
   };
 
   const handleSimulateInbound = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiRequest('/api/v1/whatsapp/webhook', {
-      method: 'POST',
-      body: JSON.stringify({
-        branchId,
-        phoneNumber: simPhone,
-        name: simName,
-        message: simMessage,
-      }),
-    });
-    await onRefresh();
+    setSendFeedback(null);
+    try {
+      await apiRequest('/api/v1/whatsapp/webhook', {
+        method: 'POST',
+        body: JSON.stringify({
+          branchId: scopedBranchId,
+          phoneNumber: simPhone,
+          name: simName,
+          message: simMessage,
+        }),
+      });
+      setSendFeedback({ kind: 'ok', text: 'Inbound webhook recorded and lead check completed.' });
+      await onRefresh();
+    } catch (err) {
+      setSendFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Webhook test failed.',
+      });
+    }
   };
 
   return (
     <div className="space-y-6">
+      <WhatsAppQrLinkPanel
+        activeUser={activeUser}
+        branches={branches}
+        selectedBranchId={scopedBranchId}
+        onSelectBranchId={isSuperAdmin ? setBranchId : undefined}
+        onChanged={onRefresh}
+      />
+
+      {sendFeedback && (
+        <div
+          role={sendFeedback.kind === 'err' ? 'alert' : 'status'}
+          className={`p-3 rounded-xl border text-xs font-medium ${
+            sendFeedback.kind === 'err'
+              ? 'bg-red-50 border-red-200 text-red-700'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          {sendFeedback.text}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <form
           onSubmit={handleSendWhatsApp}
@@ -75,20 +128,26 @@ export const CommunicationsView: React.FC<{
             Send Branch WhatsApp Message
           </h3>
           <p className="text-xs text-slate-500">
-            Dispatches via the selected branch&apos;s own Meta WhatsApp Business Cloud API number.
+            Dispatches via the selected branch&apos;s own linked WhatsApp Business account.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <select
-              value={branchId}
-              onChange={(e) => setBranchId(Number(e.target.value))}
-              className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.whatsapp.displayPhone || b.phone})
-                </option>
-              ))}
-            </select>
+            {isSuperAdmin ? (
+              <select
+                value={scopedBranchId}
+                onChange={(e) => setBranchId(Number(e.target.value))}
+                className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.whatsapp.displayPhone || b.phone})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-700 font-medium truncate">
+                {scopedBranch?.name || 'My Branch'}
+              </div>
+            )}
             <input
               required
               value={phoneNumber}
@@ -209,9 +268,15 @@ export const BranchesIntegrationsView: React.FC<{
   radiusNasDevices: RadiusNasDevice[];
   onRefresh: () => Promise<void>;
 }> = ({ activeUser, branches, apiKeys, radiusNasDevices, onRefresh }) => {
+  const isSuperAdmin = activeUser.role === 'super-admin';
   const [activeTab, setActiveTab] = useState<'gateways' | 'radius_nas' | 'api_keys' | 'modules'>('gateways');
-  const [selectedBranchId, setSelectedBranchId] = useState<number>(branches[0]?.id ?? 1);
-  const selectedBranch = branches.find((b) => b.id === selectedBranchId) ?? branches[0];
+  const [selectedBranchId, setSelectedBranchId] = useState<number>(
+    isSuperAdmin ? (branches[0]?.id ?? 1) : (activeUser.branchId ?? branches[0]?.id ?? 1)
+  );
+  const selectedBranch =
+    (isSuperAdmin
+      ? branches.find((b) => b.id === selectedBranchId)
+      : branches.find((b) => b.id === activeUser.branchId)) ?? branches[0];
 
   const [newBranch, setNewBranch] = useState({
     name: '',
@@ -249,6 +314,10 @@ export const BranchesIntegrationsView: React.FC<{
   const [epId, setEpId] = useState(selectedBranch?.paymentGateway.easypaisaStoreId ?? '');
   const [bankAccountsText, setBankAccountsText] = useState(selectedBranch?.bankAccountsText ?? '');
   const [invoiceNotes, setInvoiceNotes] = useState(selectedBranch?.invoiceNotes ?? '');
+  const [branchPhone, setBranchPhone] = useState(selectedBranch?.phone ?? '');
+  const [branchEmail, setBranchEmail] = useState(selectedBranch?.email ?? '');
+  const [branchAddress, setBranchAddress] = useState(selectedBranch?.address ?? '');
+  const [servicesSummary, setServicesSummary] = useState(selectedBranch?.servicesSummary ?? '');
 
   const syncFieldsFromBranch = (b: Branch) => {
     setSelectedBranchId(b.id);
@@ -260,6 +329,10 @@ export const BranchesIntegrationsView: React.FC<{
     setEpId(b.paymentGateway.easypaisaStoreId);
     setBankAccountsText(b.bankAccountsText ?? '');
     setInvoiceNotes(b.invoiceNotes ?? '');
+    setBranchPhone(b.phone ?? '');
+    setBranchEmail(b.email ?? '');
+    setBranchAddress(b.address ?? '');
+    setServicesSummary(b.servicesSummary ?? '');
   };
 
   const handleSaveBranchConfig = async (e: React.FormEvent) => {
@@ -288,13 +361,17 @@ export const BranchesIntegrationsView: React.FC<{
               easypaisaStoreId: epId,
               easypaisaEnabled: Boolean(epId),
             },
+            phone: branchPhone,
+            email: branchEmail,
+            address: branchAddress,
+            servicesSummary,
             bankAccountsText,
             invoiceNotes,
           }),
         },
         activeUser.id
       );
-      setSavedNotice(`Saved gateways & invoice deposit notes for ${selectedBranch.name}.`);
+      setSavedNotice(`Saved services, profile, gateways & invoice deposit notes for ${selectedBranch.name}.`);
       await onRefresh();
     } catch (err) {
       setErrorNotice(err instanceof Error ? err.message : 'Failed to save branch settings.');
@@ -505,21 +582,27 @@ export const BranchesIntegrationsView: React.FC<{
                 Each branch retains isolated merchant accounts, WhatsApp Business Phone ID, and SMTP relay.
               </p>
             </div>
-            <select
-              aria-label="Select Branch to Configure"
-              value={selectedBranch.id}
-              onChange={(e) => {
-                const found = branches.find((b) => b.id === Number(e.target.value));
-                if (found) syncFieldsFromBranch(found);
-              }}
-              className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.prefix})
-                </option>
-              ))}
-            </select>
+            {isSuperAdmin ? (
+              <select
+                aria-label="Select Branch to Configure"
+                value={selectedBranch.id}
+                onChange={(e) => {
+                  const found = branches.find((b) => b.id === Number(e.target.value));
+                  if (found) syncFieldsFromBranch(found);
+                }}
+                className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.prefix})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-200 rounded-lg">
+                Locked to: {selectedBranch.name} ({selectedBranch.prefix})
+              </div>
+            )}
           </div>
 
           <form onSubmit={handleSaveBranchConfig} className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -585,6 +668,54 @@ export const BranchesIntegrationsView: React.FC<{
               </div>
             </div>
 
+            <div className="md:col-span-3 grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
+              <div className="md:col-span-3">
+                <h3 className="text-xs font-semibold text-slate-800">
+                  Public Branch Services &amp; Office Profile (Shown on /branches/{selectedBranch.code})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Updates here appear strictly on this branch&apos;s public page and branch-routed requests.
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Branch Phone</label>
+                <input
+                  value={branchPhone}
+                  onChange={(e) => setBranchPhone(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Branch Email</label>
+                <input
+                  type="email"
+                  value={branchEmail}
+                  onChange={(e) => setBranchEmail(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Office Address</label>
+                <input
+                  value={branchAddress}
+                  onChange={(e) => setBranchAddress(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-xs text-slate-500 mb-1">
+                  Services Offered by This Branch (comma-separated)
+                </label>
+                <textarea
+                  rows={2}
+                  value={servicesSummary}
+                  onChange={(e) => setServicesSummary(e.target.value)}
+                  placeholder="e.g. FTTH Broadband, Corporate DIA, Fiber Maintenance, CCTV Networking"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+
             <div className="md:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -622,6 +753,19 @@ export const BranchesIntegrationsView: React.FC<{
               </button>
             </div>
           </form>
+
+          <div className="pt-4 border-t border-slate-200">
+            <WhatsAppQrLinkPanel
+              activeUser={activeUser}
+              branches={branches}
+              selectedBranchId={selectedBranch.id}
+              onSelectBranchId={isSuperAdmin ? (id) => {
+                const found = branches.find((b) => b.id === id);
+                if (found) syncFieldsFromBranch(found);
+              } : undefined}
+              onChanged={onRefresh}
+            />
+          </div>
         </div>
       )}
 

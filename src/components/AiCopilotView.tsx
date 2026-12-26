@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Bot, CheckCircle2, Copy, Send, Wrench } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Bot, CheckCircle2, Copy, Send, ShieldCheck, Wrench } from 'lucide-react';
 import { apiRequest } from '../api/client';
-import type { User } from '../shared/types';
+import { getCopilotRoleTier, getCopilotScopeLabel } from '../shared/aiScope';
+import type { Branch, User } from '../shared/types';
 
 interface CopilotMessage {
   id: number;
@@ -11,22 +12,53 @@ interface CopilotMessage {
   error?: boolean;
 }
 
-const SUGGESTED_PROMPTS = [
-  'Summarize branch revenue, overdue invoices, and net profit across all branches.',
-  'Create a new True 150 Mbps Business Fiber package at PKR 16,500.',
-  'Generate 2026-12 monthly invoices for all active regional branches.',
-  'Write a complete Express/Laravel JazzCash callback signature verification upgrade snippet for NexGen.',
-];
+const PROMPTS_BY_TIER = {
+  hq: [
+    'Summarize branch revenue, overdue invoices, and net profit across all branches.',
+    'Create a new True 150 Mbps Business Fiber package at PKR 16,500.',
+    'Generate 2026-12 monthly invoices for all active regional branches.',
+    'List pending NCR connection requests across all branches.',
+  ],
+  branch: [
+    'Summarize my branch customers, revenue, overdue invoices, and open complaints.',
+    'List pending NCR connection requests submitted to my branch.',
+    'Create a new branch-only 50 Mbps package at PKR 5,500.',
+    'Show my branch services summary and suggest an updated description.',
+  ],
+  staff: [
+    'Show open complaints and pending NCR requests in my branch.',
+    'List active fiber projects and open sales leads for my branch.',
+    'List internet packages available to offer customers in my branch.',
+    'Check stock items currently in my branch inventory.',
+  ],
+  none: [],
+};
 
 export const AiCopilotView: React.FC<{
   activeUser: User;
+  branches?: Branch[];
   onRefresh: () => Promise<void>;
-}> = ({ activeUser, onRefresh }) => {
+}> = ({ activeUser, branches = [], onRefresh }) => {
+  const tier = getCopilotRoleTier(activeUser.role);
+  const activeBranchName = useMemo(() => {
+    if (!activeUser.branchId) return null;
+    return branches.find((b) => b.id === activeUser.branchId)?.name ?? `Branch #${activeUser.branchId}`;
+  }, [activeUser.branchId, branches]);
+  const scopeLabel = getCopilotScopeLabel(activeUser.role, activeBranchName);
+  const suggestedPrompts = PROMPTS_BY_TIER[tier] ?? [];
+
+  const welcomeText =
+    tier === 'hq'
+      ? `Ready to oversee all NexGen Telecom branches for ${activeUser.name}. You have HQ-wide visibility over financials, packages, services, branches, invoices, and RADIUS status.`
+      : tier === 'branch'
+        ? `Ready to assist with ${activeBranchName || 'your branch'} only (${activeUser.name}). Access is strictly isolated to your branch's customers, NCR requests, packages, services, and invoices.`
+        : `Ready to assist ${activeUser.name} with read-only operational updates for ${activeBranchName || 'your assigned branch'} (complaints, NCR requests, leads, packages, inventory, and projects). Financial figures and account changes are restricted.`;
+
   const [messages, setMessages] = useState<CopilotMessage[]>([
     {
       id: 1,
       role: 'assistant',
-      text: `Ready to manage NexGen Telecom operations for ${activeUser.name} (${activeUser.role}). I can inspect live branch metrics, create packages or branches, generate monthly invoices, toggle RADIUS status, or draft full code upgrades for your platform.`,
+      text: welcomeText,
     },
   ]);
   const [input, setInput] = useState('');
@@ -99,21 +131,31 @@ export const AiCopilotView: React.FC<{
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
       <div className="lg:col-span-4 space-y-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
           <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
             <Bot className="w-4 h-4 text-blue-700" />
-            AI Management & Upgrade Copilot
+            {tier === 'hq'
+              ? 'HQ AI Operations Copilot'
+              : tier === 'branch'
+                ? 'Branch AI Copilot'
+                : 'Staff Operational Copilot'}
           </h2>
-          <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-            Connected server-side to live branch data and tool execution. Ask it to audit
-            financials, issue branch invoices, adjust RADIUS accounts, or write code upgrades
-            for future modules.
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-md border bg-slate-50 border-slate-200 text-slate-700">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+            <span>{scopeLabel}</span>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            {tier === 'hq'
+              ? 'Connected server-side across all branches with full operational and financial visibility.'
+              : tier === 'branch'
+                ? 'Strictly isolated to your assigned branch. Global HQ records and other branches cannot be viewed or modified here.'
+                : 'Strictly scoped to read-only field and support records for your assigned branch. Billing and administrative edits are excluded.'}
           </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2.5">
-          <h3 className="text-xs font-semibold text-slate-500">Quick Operations & Upgrades</h3>
-          {SUGGESTED_PROMPTS.map((prompt) => (
+          <h3 className="text-xs font-semibold text-slate-500">Suggested Prompts</h3>
+          {suggestedPrompts.map((prompt) => (
             <button
               key={prompt}
               type="button"
@@ -176,7 +218,7 @@ export const AiCopilotView: React.FC<{
           ))}
           {loading && (
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
-              Inspecting branch records and formulating response...
+              Checking records within your portal scope...
             </div>
           )}
         </div>
@@ -192,7 +234,13 @@ export const AiCopilotView: React.FC<{
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Command an operation or request a platform code upgrade..."
+            placeholder={
+              tier === 'staff'
+                ? 'Ask about complaints, NCR requests, leads, or packages...'
+                : tier === 'branch'
+                  ? 'Ask about your branch operations, packages, or invoices...'
+                  : 'Command an operation across NexGen HQ & branches...'
+            }
             className="flex-1 px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
           <button

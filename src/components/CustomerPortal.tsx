@@ -1,16 +1,22 @@
 import React, { useState } from 'react';
 import {
+  ArrowDownRight,
+  ArrowUpRight,
   CheckCircle2,
   Clock,
   CreditCard,
+  History,
   MessageSquare,
   Printer,
   Send,
+  ShieldCheck,
   User as UserIcon,
   Wifi,
+  X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import {
+  calculateProratedPackageChange,
   checkCoverageMatch,
   formatCurrencyPKR,
   resolveCustomerConnectionState,
@@ -20,6 +26,7 @@ import { BandwidthUsageCharts } from './BandwidthUsageCharts';
 import { CustomerProfileGate } from './CustomerProfileGate';
 import { PrintableInvoiceModal } from './PrintableInvoiceModal';
 import type {
+  AuditLog,
   Branch,
   Complaint,
   ComplaintMessage,
@@ -27,8 +34,11 @@ import type {
   Customer,
   Invoice,
   Package,
+  PackageChangeRequest,
   PaymentMethod,
+  PaymentRecord,
   RadiusSession,
+  WalletProvider,
 } from '../shared/types';
 
 interface CustomerPortalProps {
@@ -38,6 +48,9 @@ interface CustomerPortalProps {
   branches?: Branch[];
   packages: Package[];
   invoices: Invoice[];
+  paymentRecords?: PaymentRecord[];
+  packageChangeRequests?: PackageChangeRequest[];
+  auditLogs?: AuditLog[];
   complaints: Complaint[];
   complaintMessages: ComplaintMessage[];
   radiusSessions: RadiusSession[];
@@ -53,6 +66,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   branches = [],
   packages,
   invoices,
+  paymentRecords = [],
+  packageChangeRequests = [],
+  auditLogs = [],
   complaints,
   complaintMessages,
   radiusSessions,
@@ -64,6 +80,14 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod>('jazzcash');
   const [paymentBanner, setPaymentBanner] = useState<string | null>(null);
   const [printInvoice, setPrintInvoice] = useState<Invoice | null>(null);
+  const [historyTab, setHistoryTab] = useState<'invoices' | 'payments' | 'packages' | 'activity'>('invoices');
+
+  const [changeModalPkg, setChangeModalPkg] = useState<Package | null>(null);
+  const [walletProvider, setWalletProvider] = useState<WalletProvider>('easypaisa');
+  const [accountIdentifier, setAccountIdentifier] = useState('');
+  const [changeBusy, setChangeBusy] = useState(false);
+  const [changeError, setChangeError] = useState<string | null>(null);
+  const [confirmingReqId, setConfirmingReqId] = useState<number | null>(null);
 
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
@@ -170,21 +194,72 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     await onRefresh();
   };
 
-  const handleRequestUpgrade = async (pkg: Package) => {
-    await apiRequest('/api/leads', {
-      method: 'POST',
-      body: JSON.stringify({
-        branchId: customer.branchId,
-        name: customer.name,
-        phone: customer.phone,
-        email: customer.email,
-        address: customer.address,
-        source: 'online',
-        notes: `Package upgrade request from ${customer.customerCode} to ${pkg.name}`,
-      }),
-    });
-    setUpgradeMessage(`Upgrade request to ${pkg.name} sent to ${branch?.name ?? 'your branch'}.`);
-    await onRefresh();
+  const availableBranchPackages = packages.filter(
+    (p) =>
+      p.isActive !== false &&
+      p.id !== customer.packageId &&
+      (p.branchId === null || p.branchId === customer.branchId)
+  );
+  const pendingMpinRequests = packageChangeRequests.filter((r) => r.status === 'pending_mpin');
+
+  const handleOpenPackageChange = (pkg: Package) => {
+    setChangeModalPkg(pkg);
+    setChangeError(null);
+    setAccountIdentifier(customer.phone || '');
+  };
+
+  const handleSubmitPackageChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!changeModalPkg) return;
+    setChangeBusy(true);
+    setChangeError(null);
+    try {
+      const res = await apiRequest<{ request: PackageChangeRequest }>(
+        '/api/customer/package-change',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            newPackageId: changeModalPkg.id,
+            paymentProvider: walletProvider,
+            accountIdentifier: accountIdentifier.trim(),
+          }),
+        },
+        activeUserId
+      );
+      setUpgradeMessage(res.request.statusNote);
+      setChangeModalPkg(null);
+      setHistoryTab('packages');
+      await onRefresh();
+    } catch (err) {
+      setChangeError(err instanceof Error ? err.message : 'Package change request failed.');
+    } finally {
+      setChangeBusy(false);
+    }
+  };
+
+  const handleConfirmMpin = async (reqId: number, decision: 'approved' | 'rejected') => {
+    setConfirmingReqId(reqId);
+    setPaymentBanner(null);
+    try {
+      await apiRequest(
+        `/api/customer/package-change/${reqId}/confirm-mpin`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ decision }),
+        },
+        activeUserId
+      );
+      setPaymentBanner(
+        decision === 'approved'
+          ? 'MPIN/FPIN authorization confirmed. Your package has been updated.'
+          : 'Package change payment request cancelled.'
+      );
+      await onRefresh();
+    } catch (err) {
+      setPaymentBanner(err instanceof Error ? err.message : 'Could not update request status.');
+    } finally {
+      setConfirmingReqId(null);
+    }
   };
 
   return (
@@ -296,101 +371,352 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         compact
       />
 
-      {/* Invoices & Online Payment */}
+      {/* Pending MPIN/FPIN Authorization Alerts */}
+      {pendingMpinRequests.length > 0 && (
+        <div className="space-y-2.5">
+          {pendingMpinRequests.map((req) => (
+            <div
+              key={req.id}
+              className="p-4 bg-amber-50 border border-amber-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-amber-700" />
+                  <span className="text-xs font-bold text-amber-950">
+                    Action Required: Approve {formatCurrencyPKR(req.proratedCharge)} in{' '}
+                    {req.paymentProvider.toUpperCase()} App
+                  </span>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white border border-amber-300 text-amber-900">
+                    {req.gatewayMode === 'live' ? 'LIVE GATEWAY' : 'SANDBOX — AWAITING GATEWAY'}
+                  </span>
+                </div>
+                <p className="text-xs text-amber-900">
+                  {req.fromPackageName} → {req.toPackageName} ({req.daysRemaining} days left) ·
+                  Ref <span className="font-mono font-semibold">{req.mpinRequestRef}</span> ·
+                  Account <span className="font-mono">{req.accountIdentifier}</span>
+                </p>
+                <p className="text-[11px] text-amber-800">{req.statusNote}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={confirmingReqId === req.id}
+                  onClick={() => void handleConfirmMpin(req.id, 'approved')}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  Confirm MPIN Approved
+                </button>
+                <button
+                  type="button"
+                  disabled={confirmingReqId === req.id}
+                  onClick={() => void handleConfirmMpin(req.id, 'rejected')}
+                  className="px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* History Hub: Invoices, Payments, Package Changes, Activity Log */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 sm:px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-lg font-semibold text-slate-900">
-              Invoices & Online Billing
+            <h2 className="font-display text-lg font-semibold text-slate-900 flex items-center gap-2">
+              <History className="w-4 h-4 text-blue-700" />
+              Billing, Payments &amp; Activity History
             </h2>
             <p className="text-xs text-slate-500">
-              Payments route directly to {branch?.name} ({branch?.paymentGateway.jazzcashMerchantId || 'Configured Gateway'}).
+              Complete record of invoices, payments, plan changes, and account logs for{' '}
+              {customer.customerCode}.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <label htmlFor="portal-gw" className="text-xs text-slate-600">
-              Gateway:
-            </label>
-            <select
-              id="portal-gw"
-              value={selectedMethod}
-              onChange={(e) => setSelectedMethod(e.target.value as PaymentMethod)}
-              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-            >
-              <option value="jazzcash">JazzCash</option>
-              <option value="easypaisa">EasyPaisa</option>
-              <option value="bank">Bank Transfer API</option>
-            </select>
+          <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
+            {(
+              [
+                { id: 'invoices', label: `Invoices (${invoices.length})` },
+                { id: 'payments', label: `Payments (${paymentRecords.length})` },
+                { id: 'packages', label: `Package Changes (${packageChangeRequests.length})` },
+                { id: 'activity', label: `Activity Log (${auditLogs.length})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setHistoryTab(tab.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  historyTab === tab.id
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
-                <th className="py-3 px-4 whitespace-nowrap">Invoice Number</th>
-                <th className="py-3 px-4 whitespace-nowrap">Month</th>
-                <th className="py-3 px-4 whitespace-nowrap">Due Date</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Amount</th>
-                <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {invoices.map((inv) => (
-                <tr key={inv.id} className="hover:bg-slate-50">
-                  <td className="py-3 px-4 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
-                    {inv.invoiceNumber}
-                  </td>
-                  <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                    {inv.billingMonth}
-                  </td>
-                  <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                    {inv.dueDate}
-                  </td>
-                  <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
-                    {formatCurrencyPKR(inv.totalAmount)}
-                  </td>
-                  <td className="py-3 px-4 text-xs font-medium whitespace-nowrap">
-                    <span
-                      className={
-                        inv.status === 'paid'
-                          ? 'text-emerald-700'
-                          : inv.status === 'overdue'
-                            ? 'text-red-700'
-                            : 'text-amber-700'
-                      }
-                    >
-                      {inv.status.toUpperCase()}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setPrintInvoice(inv)}
-                        className="px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
-                      >
-                        <Printer className="w-3.5 h-3.5" /> Receipt
-                      </button>
-                      {inv.status !== 'paid' && (
-                        <button
-                          type="button"
-                          disabled={payingInvoiceId === inv.id}
-                          onClick={() => handlePayInvoice(inv.id)}
-                          className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50 cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
-                        >
-                          <CreditCard className="w-3.5 h-3.5" />
-                          {payingInvoiceId === inv.id ? 'Processing...' : 'Pay Now'}
-                        </button>
-                      )}
-                    </div>
-                  </td>
+        {historyTab === 'invoices' && (
+          <>
+            <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-600">
+                Payments route directly to {branch?.name} (
+                {branch?.paymentGateway.jazzcashMerchantId || 'Configured Gateway'}).
+              </span>
+              <div className="flex items-center gap-2">
+                <label htmlFor="portal-gw" className="text-xs text-slate-600">
+                  Gateway:
+                </label>
+                <select
+                  id="portal-gw"
+                  value={selectedMethod}
+                  onChange={(e) => setSelectedMethod(e.target.value as PaymentMethod)}
+                  className="px-3 py-1 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="jazzcash">JazzCash</option>
+                  <option value="easypaisa">EasyPaisa</option>
+                  <option value="bank">Bank Transfer API</option>
+                </select>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                    <th className="py-3 px-4 whitespace-nowrap">Invoice Number</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Month</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Due Date</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Amount</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {invoices.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-6 px-4 text-center text-xs text-slate-500">
+                        No invoices generated yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    invoices.map((inv) => (
+                      <tr key={inv.id} className="hover:bg-slate-50">
+                        <td className="py-3 px-4 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
+                          {inv.invoiceNumber}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                          {inv.billingMonth}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                          {inv.dueDate}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                          {formatCurrencyPKR(inv.totalAmount)}
+                        </td>
+                        <td className="py-3 px-4 text-xs font-medium whitespace-nowrap">
+                          <span
+                            className={
+                              inv.status === 'paid'
+                                ? 'text-emerald-700'
+                                : inv.status === 'overdue'
+                                  ? 'text-red-700'
+                                  : 'text-amber-700'
+                            }
+                          >
+                            {inv.status.toUpperCase()}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setPrintInvoice(inv)}
+                              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <Printer className="w-3.5 h-3.5" /> Receipt
+                            </button>
+                            {inv.status !== 'paid' && (
+                              <button
+                                type="button"
+                                disabled={payingInvoiceId === inv.id}
+                                onClick={() => handlePayInvoice(inv.id)}
+                                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50 cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <CreditCard className="w-3.5 h-3.5" />
+                                {payingInvoiceId === inv.id ? 'Processing...' : 'Pay Now'}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        {historyTab === 'payments' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                  <th className="py-3 px-4">Date</th>
+                  <th className="py-3 px-4">Purpose</th>
+                  <th className="py-3 px-4">Method</th>
+                  <th className="py-3 px-4">Reference</th>
+                  <th className="py-3 px-4 text-right">Amount</th>
+                  <th className="py-3 px-4">Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {paymentRecords.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 px-4 text-center text-slate-500">
+                      No payment records yet.
+                    </td>
+                  </tr>
+                ) : (
+                  paymentRecords.map((rec) => (
+                    <tr key={rec.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-mono text-slate-600 whitespace-nowrap">
+                        {rec.createdAt.slice(0, 16).replace('T', ' ')}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-medium text-slate-900 capitalize">
+                          {rec.purpose.replace(/_/g, ' ')}
+                        </div>
+                        <div className="text-[11px] text-slate-500">{rec.notes}</div>
+                      </td>
+                      <td className="py-3 px-4 uppercase font-mono text-slate-700">
+                        {rec.method}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
+                        {rec.transactionRef}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 whitespace-nowrap">
+                        {formatCurrencyPKR(rec.amount)}
+                      </td>
+                      <td className="py-3 px-4 uppercase font-semibold whitespace-nowrap">
+                        <span
+                          className={
+                            rec.status === 'completed' || rec.status === 'credited'
+                              ? 'text-emerald-700'
+                              : rec.status === 'failed'
+                                ? 'text-red-700'
+                                : 'text-amber-700'
+                          }
+                        >
+                          {rec.status.replace(/_/g, ' ')}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {historyTab === 'packages' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                  <th className="py-3 px-4">Requested</th>
+                  <th className="py-3 px-4">Change</th>
+                  <th className="py-3 px-4">Proration</th>
+                  <th className="py-3 px-4">Provider / Ref</th>
+                  <th className="py-3 px-4">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {packageChangeRequests.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 px-4 text-center text-slate-500">
+                      No package upgrades or downgrades requested yet.
+                    </td>
+                  </tr>
+                ) : (
+                  packageChangeRequests.map((req) => (
+                    <tr key={req.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-mono text-slate-600 whitespace-nowrap">
+                        {req.requestedAt.slice(0, 16).replace('T', ' ')}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-900">
+                          {req.fromPackageName} → {req.toPackageName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 capitalize">
+                          {req.changeType} · {req.daysRemaining} days left in cycle
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono whitespace-nowrap">
+                        {req.proratedCharge > 0 ? (
+                          <span className="text-slate-900 font-semibold">
+                            Pay {formatCurrencyPKR(req.proratedCharge)}
+                          </span>
+                        ) : (
+                          <span className="text-emerald-700 font-semibold">
+                            Credit {formatCurrencyPKR(req.creditAmount)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="uppercase font-mono text-slate-700">
+                          {req.paymentProvider} · {req.mpinRequestRef}
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          {req.gatewayMode === 'live' ? 'Live Gateway' : 'Sandbox Awaiting Gateway'}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded font-semibold uppercase text-[10px] border ${
+                            req.status === 'approved' || req.status === 'credit_applied'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : req.status === 'rejected'
+                                ? 'bg-red-50 text-red-700 border-red-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          {req.status.replace(/_/g, ' ')}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {historyTab === 'activity' && (
+          <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+            {auditLogs.length === 0 ? (
+              <div className="py-6 px-4 text-center text-xs text-slate-500">
+                No account activity recorded yet.
+              </div>
+            ) : (
+              auditLogs.map((log) => (
+                <div key={log.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-semibold text-slate-900 mr-2">
+                      {log.action.replace(/_/g, ' ')}
+                    </span>
+                    <span className="text-slate-600">{log.details}</span>
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+                    {log.createdAt.slice(0, 16).replace('T', ' ')}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </section>
 
       {/* Complaints & Live Branch Chat */}
@@ -608,40 +934,178 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
         <section className="bg-white border border-slate-200 rounded-xl p-6">
           <h2 className="font-display text-lg font-semibold text-slate-900">
-            Request Package Upgrade
+            Upgrade or Downgrade Package
           </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Prorated automatically based on remaining days until {customer.radiusExpiry}. Upgrades
+            send an MPIN/FPIN request to EasyPaisa, JazzCash, or your Bank app.
+          </p>
           {upgradeMessage && (
-            <div className="mt-2 p-2.5 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
+            <div className="mt-3 p-2.5 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
               {upgradeMessage}
             </div>
           )}
-          <div className="mt-3 space-y-2">
-            {packages
-              .filter((p) => p.id !== customer.packageId)
-              .slice(0, 3)
-              .map((pkg) => (
+          <div className="mt-3 space-y-2 max-h-72 overflow-y-auto">
+            {availableBranchPackages.map((pkg) => {
+              const isUpgrade = pkg.price > (currentPkg?.price ?? 0);
+              return (
                 <div
                   key={pkg.id}
-                  className="flex items-center justify-between p-3 border border-slate-200 rounded-lg text-sm"
+                  className="flex items-center justify-between gap-2 p-3 border border-slate-200 rounded-lg text-sm"
                 >
                   <div>
-                    <div className="font-medium text-slate-900">{pkg.name}</div>
+                    <div className="font-medium text-slate-900 flex items-center gap-1.5">
+                      {isUpgrade ? (
+                        <ArrowUpRight className="w-3.5 h-3.5 text-blue-700" />
+                      ) : (
+                        <ArrowDownRight className="w-3.5 h-3.5 text-emerald-700" />
+                      )}
+                      {pkg.name}
+                    </div>
                     <div className="text-xs text-slate-500 font-mono">
                       {pkg.speedMbps} Mbps · {formatCurrencyPKR(pkg.price)}/mo
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleRequestUpgrade(pkg)}
-                    className="px-3 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-50 cursor-pointer"
+                    onClick={() => handleOpenPackageChange(pkg)}
+                    className={`px-3 py-1.5 text-xs font-semibold border rounded-lg cursor-pointer whitespace-nowrap ${
+                      isUpgrade
+                        ? 'text-blue-700 border-blue-200 hover:bg-blue-50'
+                        : 'text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+                    }`}
                   >
-                    Request Upgrade
+                    {isUpgrade ? 'Upgrade Plan' : 'Downgrade Plan'}
                   </button>
                 </div>
-              ))}
+              );
+            })}
           </div>
         </section>
       </div>
+
+      {/* Prorated Package Change Modal */}
+      {changeModalPkg && currentPkg && (() => {
+        const preview = calculateProratedPackageChange(
+          currentPkg.price,
+          changeModalPkg.price,
+          customer.radiusExpiry,
+          currentPkg.validityDays || 30
+        );
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                <div>
+                  <h3 className="font-display text-base font-bold text-slate-900">
+                    Confirm Package {preview.changeType === 'upgrade' ? 'Upgrade' : 'Switch'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {currentPkg.name} → {changeModalPkg.name}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setChangeModalPkg(null)}
+                  className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleSubmitPackageChange} className="p-5 space-y-4">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs space-y-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Days Remaining in Cycle</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {preview.daysRemaining} / {preview.cycleDays} days
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Current Plan Credit</span>
+                    <span className="font-mono text-slate-800">
+                      {formatCurrencyPKR(preview.unusedCurrentValue)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">New Plan (Remaining Days)</span>
+                    <span className="font-mono text-slate-800">
+                      {formatCurrencyPKR(preview.newRemainingCost)}
+                    </span>
+                  </div>
+                  <div className="pt-2 border-t border-slate-200 flex justify-between font-bold text-sm">
+                    <span>{preview.proratedCharge > 0 ? 'Prorated Payable Now' : 'Credit to Account'}</span>
+                    <span className={preview.proratedCharge > 0 ? 'text-blue-700 font-mono' : 'text-emerald-700 font-mono'}>
+                      {formatCurrencyPKR(
+                        preview.proratedCharge > 0 ? preview.proratedCharge : preview.creditAmount
+                      )}
+                    </span>
+                  </div>
+                </div>
+
+                {preview.proratedCharge > 0 && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Send MPIN/FPIN Request To
+                      </label>
+                      <select
+                        value={walletProvider}
+                        onChange={(e) => setWalletProvider(e.target.value as WalletProvider)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="easypaisa">EasyPaisa Mobile Wallet</option>
+                        <option value="jazzcash">JazzCash Mobile Wallet</option>
+                        <option value="bank">Bank Account / Raast App</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {walletProvider === 'bank'
+                          ? 'Bank Account / IBAN'
+                          : `${walletProvider === 'easypaisa' ? 'EasyPaisa' : 'JazzCash'} Mobile Number`}
+                      </label>
+                      <input
+                        required
+                        value={accountIdentifier}
+                        onChange={(e) => setAccountIdentifier(e.target.value)}
+                        placeholder={walletProvider === 'bank' ? 'PK00XXXX...' : '03XXXXXXXXX'}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {changeError && (
+                  <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
+                    {changeError}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setChangeModalPkg(null)}
+                    className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={changeBusy}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    {changeBusy
+                      ? 'Submitting...'
+                      : preview.proratedCharge > 0
+                        ? `Send ${walletProvider.toUpperCase()} MPIN Request`
+                        : 'Apply Switch & Credit'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Printable A4 Invoice Modal */}
       {printInvoice && (

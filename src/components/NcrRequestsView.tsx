@@ -716,6 +716,27 @@ export const NcrRequestsView: React.FC<NcrRequestsViewProps> = ({
                         {activeReq.packageName}
                       </div>
                     </div>
+                    {typeof activeReq.gpsLat === 'number' && typeof activeReq.gpsLng === 'number' && (
+                      <div className="p-3 bg-blue-50 rounded-lg border border-blue-200 sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-blue-800 font-semibold">Premises GPS Coordinates</div>
+                          <div className="font-mono text-slate-900 mt-0.5">
+                            {activeReq.gpsLat.toFixed(6)}, {activeReq.gpsLng.toFixed(6)}
+                            {typeof activeReq.gpsAccuracyMeters === 'number'
+                              ? ` (±${Math.round(activeReq.gpsAccuracyMeters)}m)`
+                              : ''}
+                          </div>
+                        </div>
+                        <a
+                          href={`https://www.google.com/maps?q=${encodeURIComponent(`${activeReq.gpsLat},${activeReq.gpsLng}`)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800"
+                        >
+                          Open Map Pin
+                        </a>
+                      </div>
+                    )}
                   </div>
 
                   {/* CNIC Document Previews */}

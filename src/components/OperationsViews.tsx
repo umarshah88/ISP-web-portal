@@ -1,25 +1,31 @@
 import React, { useState } from 'react';
 import {
+  CheckCircle2,
   CheckSquare,
   Clock,
+  FileText,
   MapPin,
   MessageSquare,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Square,
   Trash2,
   UserCheck,
   UserPlus,
+  XCircle,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import {
   formatCurrencyPKR,
+  generateRandomPrefixedUserId,
   hasPermission,
   resolveCustomerConnectionState,
 } from '../shared/ispRules';
 import { COMPLAINT_STATUS_OPTIONS, getComplaintStatusMeta } from '../shared/ncr';
+import { InternalNcrOnboardingModal } from './InternalNcrOnboardingModal';
 import type {
   Branch,
   Complaint,
@@ -49,6 +55,8 @@ export const CustomersView: React.FC<{
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [showCreate, setShowCreate] = useState(false);
+  const [showNcrModal, setShowNcrModal] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [form, setForm] = useState({
     branchId: activeUser.branchId ?? branches[0]?.id ?? 1,
     name: '',
@@ -63,6 +71,9 @@ export const CustomersView: React.FC<{
   });
   const [editingCustomerId, setEditingCustomerId] = useState<number | null>(null);
   const [editCustomer, setEditCustomer] = useState({
+    customerCode: '',
+    radiusUsername: '',
+    branchPrefix: 'NGT',
     name: '',
     email: '',
     phone: '',
@@ -76,6 +87,9 @@ export const CustomersView: React.FC<{
 
   const canManage = hasPermission(activeUser.role, 'customers.manage');
   const canSuspend = hasPermission(activeUser.role, 'customers.suspend');
+  const canApproveCustomers =
+    activeUser.role === 'super-admin' || activeUser.role === 'branch-manager';
+  const canOnboardNcr = activeUser.role !== 'customer';
 
   const filtered = customers.filter((c) => {
     const matchStatus = statusFilter === 'all' || c.status === statusFilter;
@@ -126,8 +140,12 @@ export const CustomersView: React.FC<{
   };
 
   const openEditCustomer = (c: Customer) => {
+    const br = branches.find((b) => b.id === c.branchId);
     setEditingCustomerId(c.id);
     setEditCustomer({
+      customerCode: c.customerCode,
+      radiusUsername: c.radiusUsername,
+      branchPrefix: br?.prefix || 'NGT',
       name: c.name,
       email: c.email,
       phone: c.phone,
@@ -147,12 +165,56 @@ export const CustomersView: React.FC<{
     try {
       await apiRequest(`/api/customers/${editingCustomerId}`, {
         method: 'PATCH',
-        body: JSON.stringify(editCustomer),
+        body: JSON.stringify({
+          name: editCustomer.name,
+          email: editCustomer.email,
+          phone: editCustomer.phone,
+          cnic: editCustomer.cnic,
+          address: editCustomer.address,
+          packageId: editCustomer.packageId,
+          connectionPhase: editCustomer.connectionPhase,
+          status: editCustomer.status,
+          ...(canApproveCustomers
+            ? {
+                customerCode: editCustomer.customerCode,
+                radiusUsername: editCustomer.radiusUsername,
+              }
+            : {}),
+        }),
       });
       setEditingCustomerId(null);
+      setNotice('Customer record updated successfully.');
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update customer.');
+    }
+  };
+
+  const handleApproveCustomer = async (c: Customer) => {
+    setError(null);
+    try {
+      await apiRequest(`/api/customers/${c.id}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ connectionPhase: 'in_process' }),
+      });
+      setNotice(`Approved ${c.name} (${c.customerCode}) — portal access enabled.`);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to approve customer.');
+    }
+  };
+
+  const handleRejectCustomer = async (c: Customer) => {
+    setError(null);
+    try {
+      await apiRequest(`/api/customers/${c.id}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Rejected by branch manager' }),
+      });
+      setNotice(`Rejected ${c.name} (${c.customerCode}).`);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reject customer.');
     }
   };
 
@@ -198,16 +260,55 @@ export const CustomersView: React.FC<{
           </div>
         </div>
 
-        {canManage && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canOnboardNcr && (
+            <button
+              type="button"
+              onClick={() => setShowNcrModal(true)}
+              className="px-4 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4" /> Onboard via NCR + GPS
+            </button>
+          )}
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setShowCreate(!showCreate)}
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" /> Quick Add
+            </button>
+          )}
+        </div>
+      </div>
+
+      {notice && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center justify-between gap-2">
+          <span>{notice}</span>
           <button
             type="button"
-            onClick={() => setShowCreate(!showCreate)}
-            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            onClick={() => setNotice(null)}
+            className="text-emerald-700 hover:underline cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> New Customer
+            Dismiss
           </button>
-        )}
-      </div>
+        </div>
+      )}
+
+      {showNcrModal && (
+        <InternalNcrOnboardingModal
+          activeRole={activeUser.role}
+          activeBranchId={activeUser.branchId}
+          branches={branches}
+          packages={packages}
+          coverageAreas={coverageAreas}
+          onClose={() => setShowNcrModal(false)}
+          onSuccess={async (msg) => {
+            setNotice(msg);
+            await onRefresh();
+          }}
+        />
+      )}
 
       {showCreate && (
         <form
@@ -429,6 +530,58 @@ export const CustomersView: React.FC<{
               placeholder="Address"
               className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
             />
+            {canApproveCustomers && (
+              <>
+                <div className="sm:col-span-2 flex items-center gap-1.5">
+                  <div className="flex flex-1 items-center bg-white border border-slate-300 rounded-lg overflow-hidden">
+                    <span className="px-2 py-2 text-[11px] font-mono font-bold bg-slate-100 text-slate-700 border-r border-slate-200 shrink-0">
+                      {editCustomer.branchPrefix}-
+                    </span>
+                    <input
+                      value={
+                        editCustomer.customerCode
+                          .toUpperCase()
+                          .startsWith(`${editCustomer.branchPrefix.toUpperCase()}-`)
+                          ? editCustomer.customerCode.slice(editCustomer.branchPrefix.length + 1)
+                          : editCustomer.customerCode
+                      }
+                      onChange={(e) =>
+                        setEditCustomer({
+                          ...editCustomer,
+                          customerCode: `${editCustomer.branchPrefix}-${e.target.value}`,
+                        })
+                      }
+                      placeholder="Custom User ID suffix (alphanumeric + ._-@#!)"
+                      className="w-full px-2.5 py-2 text-xs font-mono outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rnd = generateRandomPrefixedUserId(editCustomer.branchPrefix, 8);
+                      setEditCustomer((prev) => ({
+                        ...prev,
+                        customerCode: rnd,
+                        radiusUsername: rnd,
+                      }));
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 text-[11px] font-semibold bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" /> Random ID
+                  </button>
+                </div>
+                <div>
+                  <input
+                    value={editCustomer.radiusUsername}
+                    onChange={(e) =>
+                      setEditCustomer({ ...editCustomer, radiusUsername: e.target.value })
+                    }
+                    placeholder="RADIUS Username"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </>
+            )}
           </div>
           {error && <p className="text-xs text-red-700">{error}</p>}
           <div className="flex justify-end">
@@ -470,6 +623,16 @@ export const CustomersView: React.FC<{
                       <div className="text-xs text-slate-500 font-mono">
                         {c.phone} · {c.cnic}
                       </div>
+                      {c.gpsLat !== null && c.gpsLat !== undefined && c.gpsLng !== null && c.gpsLng !== undefined && (
+                        <a
+                          href={`https://www.google.com/maps?q=${encodeURIComponent(`${c.gpsLat},${c.gpsLng}`)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-mono text-blue-700 hover:underline mt-0.5"
+                        >
+                          <MapPin className="w-3 h-3" /> GPS: {c.gpsLat.toFixed(5)}, {c.gpsLng.toFixed(5)}
+                        </a>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-600">
                       {branch?.name ?? `Branch #${c.branchId}`}
@@ -484,19 +647,44 @@ export const CustomersView: React.FC<{
                       {c.radiusExpiry}
                     </td>
                     <td className="py-3 px-4 text-xs font-semibold">
-                      {(() => {
-                        const state = resolveCustomerConnectionState(c, [], []);
-                        return (
-                          <span
-                            className={`inline-flex px-2 py-0.5 rounded border text-[11px] font-semibold whitespace-nowrap ${state.badgeClass}`}
-                          >
-                            {state.label}
+                      <div className="flex flex-col items-start gap-1">
+                        {(() => {
+                          const state = resolveCustomerConnectionState(c, [], []);
+                          return (
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded border text-[11px] font-semibold whitespace-nowrap ${state.badgeClass}`}
+                            >
+                              {state.label}
+                            </span>
+                          );
+                        })()}
+                        {c.approvalState === 'pending_approval' && (
+                          <span className="inline-flex px-2 py-0.5 rounded border text-[10px] font-bold bg-amber-50 text-amber-800 border-amber-300">
+                            Awaiting Manager Approval
                           </span>
-                        );
-                      })()}
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
+                        {canApproveCustomers && c.approvalState === 'pending_approval' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleApproveCustomer(c)}
+                              className="px-2 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <CheckCircle2 className="w-3 h-3" /> Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRejectCustomer(c)}
+                              className="px-2 py-1 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <XCircle className="w-3 h-3" /> Reject
+                            </button>
+                          </>
+                        )}
                         {canManage && (
                           <button
                             type="button"
@@ -1114,6 +1302,10 @@ export const ProjectsAndCoverageView: React.FC<{
   coverageAreas: CoverageArea[];
   onRefresh: () => Promise<void>;
 }> = ({ activeUser, branches, projects, coverageAreas, onRefresh }) => {
+  const isSuperAdmin = activeUser.role === 'super-admin';
+  const scopedCoverageAreas = isSuperAdmin
+    ? coverageAreas
+    : coverageAreas.filter((a) => a.branchId === activeUser.branchId);
   const [areaForm, setAreaForm] = useState({
     branchId: activeUser.branchId ?? branches[0]?.id ?? 1,
     areaName: '',
@@ -1426,7 +1618,14 @@ export const ProjectsAndCoverageView: React.FC<{
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {coverageAreas.map((a) => (
+              {scopedCoverageAreas.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 px-4 text-center text-xs text-slate-500">
+                    No coverage zones registered for this branch yet. Add a new city or area above.
+                  </td>
+                </tr>
+              ) : (
+                scopedCoverageAreas.map((a) => (
                 <tr key={a.id}>
                   <td className="py-2.5 px-4 font-medium text-slate-900">{a.areaName}</td>
                   <td className="py-2.5 px-4 text-slate-600">{a.city}</td>
@@ -1468,7 +1667,7 @@ export const ProjectsAndCoverageView: React.FC<{
                     </div>
                   </td>
                 </tr>
-              ))}
+              )))}
             </tbody>
           </table>
         </div>

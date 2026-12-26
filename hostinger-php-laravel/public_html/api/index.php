@@ -172,10 +172,98 @@ function ensureSchemaUpgrades(PDO $pdo): void {
     ensureColumnExists($pdo, 'customers', 'cnic_front_data_url', 'LONGTEXT NULL');
     ensureColumnExists($pdo, 'customers', 'cnic_back_data_url', 'LONGTEXT NULL');
     ensureColumnExists($pdo, 'customers', 'connection_phase', "ENUM('requested','in_process','active') NOT NULL DEFAULT 'requested'");
+    ensureColumnExists($pdo, 'customers', 'gps_lat', 'DECIMAL(10,6) NULL');
+    ensureColumnExists($pdo, 'customers', 'gps_lng', 'DECIMAL(10,6) NULL');
+    ensureColumnExists($pdo, 'customers', 'gps_accuracy_meters', 'INT NULL');
+    ensureColumnExists($pdo, 'customers', 'gps_captured_at', 'DATETIME NULL');
+    ensureColumnExists($pdo, 'customers', 'created_by_user_id', 'BIGINT UNSIGNED NULL');
+    ensureColumnExists($pdo, 'customers', 'created_by_role', 'VARCHAR(40) NULL');
+    ensureColumnExists($pdo, 'customers', 'approved_by_user_id', 'BIGINT UNSIGNED NULL');
+    ensureColumnExists($pdo, 'customers', 'approved_at', 'DATETIME NULL');
+    ensureColumnExists($pdo, 'customers', 'approval_state', "ENUM('approved','pending_approval','rejected') NOT NULL DEFAULT 'approved'");
+    ensureColumnExists($pdo, 'ncr_requests', 'gps_lat', 'DECIMAL(10,6) NULL');
+    ensureColumnExists($pdo, 'ncr_requests', 'gps_lng', 'DECIMAL(10,6) NULL');
+    ensureColumnExists($pdo, 'ncr_requests', 'gps_accuracy_meters', 'INT NULL');
+    ensureColumnExists($pdo, 'ncr_requests', 'gps_captured_at', 'DATETIME NULL');
+    ensureColumnExists($pdo, 'ncr_requests', 'created_by_user_id', 'BIGINT UNSIGNED NULL');
+    ensureColumnExists($pdo, 'ncr_requests', 'created_by_role', 'VARCHAR(40) NULL');
+    ensureColumnExists($pdo, 'ncr_requests', 'portal_user_id', 'BIGINT UNSIGNED NULL');
+    ensureColumnExists($pdo, 'ncr_requests', 'approval_state', "ENUM('pending_approval','approved','rejected') NOT NULL DEFAULT 'approved'");
     try {
         $pdo->exec("ALTER TABLE `users` MODIFY COLUMN `role` ENUM('super-admin','branch-manager','sales-staff','technical-staff','maintenance-staff','customer') NOT NULL");
     } catch (Throwable $e) {
         // Ignore if already updated or user lacks ALTER privileges
+    }
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `package_change_requests` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NOT NULL, `customer_id` BIGINT UNSIGNED NOT NULL, `from_package_id` BIGINT UNSIGNED NOT NULL, `from_package_name` VARCHAR(200) NOT NULL, `from_package_price` DECIMAL(12,2) NOT NULL DEFAULT 0.00, `to_package_id` BIGINT UNSIGNED NOT NULL, `to_package_name` VARCHAR(200) NOT NULL, `to_package_price` DECIMAL(12,2) NOT NULL DEFAULT 0.00, `change_type` ENUM('upgrade','downgrade','lateral') NOT NULL DEFAULT 'upgrade', `days_remaining` INT UNSIGNED NOT NULL DEFAULT 30, `cycle_days` INT UNSIGNED NOT NULL DEFAULT 30, `prorated_charge` DECIMAL(12,2) NOT NULL DEFAULT 0.00, `credit_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00, `payment_provider` ENUM('easypaisa','jazzcash','bank') NOT NULL DEFAULT 'easypaisa', `account_identifier` VARCHAR(120) NOT NULL DEFAULT '', `gateway_mode` ENUM('live','sandbox_awaiting_gateway') NOT NULL DEFAULT 'sandbox_awaiting_gateway', `mpin_request_ref` VARCHAR(120) NOT NULL, `status` ENUM('pending_mpin','approved','rejected','expired','credit_applied') NOT NULL DEFAULT 'pending_mpin', `status_note` TEXT NULL, `requested_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `responded_at` DATETIME NULL, PRIMARY KEY (`id`), KEY `idx_pcr_branch` (`branch_id`), KEY `idx_pcr_customer` (`customer_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `payment_records` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NOT NULL, `customer_id` BIGINT UNSIGNED NOT NULL, `invoice_id` BIGINT UNSIGNED NULL, `invoice_number` VARCHAR(80) NULL, `package_change_id` BIGINT UNSIGNED NULL, `purpose` ENUM('invoice','package_upgrade','package_downgrade_credit','manual') NOT NULL DEFAULT 'invoice', `amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00, `method` VARCHAR(32) NOT NULL DEFAULT 'easypaisa', `account_identifier` VARCHAR(120) NULL, `transaction_ref` VARCHAR(120) NOT NULL, `status` ENUM('completed','pending_mpin','failed','credited') NOT NULL DEFAULT 'completed', `notes` TEXT NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_pay_branch` (`branch_id`), KEY `idx_pay_customer` (`customer_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `news_announcements` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NULL, `title` VARCHAR(160) NOT NULL, `message` TEXT NOT NULL, `audience` ENUM('all','managers','staff','customers','staff_and_customers') NOT NULL DEFAULT 'all', `severity` ENUM('info','update','alert','maintenance') NOT NULL DEFAULT 'info', `created_by_user_id` BIGINT UNSIGNED NOT NULL, `created_by_name` VARCHAR(160) NOT NULL, `created_by_role` VARCHAR(40) NOT NULL, `is_active` TINYINT(1) NOT NULL DEFAULT 1, `expires_at` DATETIME NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_news_branch` (`branch_id`), KEY `idx_news_audience` (`audience`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `portal_notifications` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NULL, `target_user_id` BIGINT UNSIGNED NULL, `target_customer_id` BIGINT UNSIGNED NULL, `target_role` ENUM('all','super-admin','branch-manager','staff','customer') NOT NULL DEFAULT 'all', `title` VARCHAR(160) NOT NULL, `body` TEXT NOT NULL, `category` VARCHAR(32) NOT NULL DEFAULT 'system', `link_view` VARCHAR(64) NULL, `read_by_json` JSON NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_notif_branch` (`branch_id`), KEY `idx_notif_role` (`target_role`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    } catch (Throwable $e) {
+        // Ignore if table creation is restricted
+    }
+}
+
+function isStaffRolePhp(string $role): bool {
+    return in_array($role, ['sales-staff', 'technical-staff', 'maintenance-staff'], true);
+}
+
+function validatePrefixedUserId(string $prefix, string $raw): array {
+    $base = rtrim((string) preg_replace('/[^A-Z0-9-]/', '', strtoupper(trim($prefix))), '-') ?: 'NGT';
+    $full = $base . '-';
+    $trimmed = trim($raw);
+    if ($trimmed === '') return ['valid' => false, 'error' => 'User ID cannot be empty.'];
+    $suffix = str_starts_with(strtoupper($trimmed), $full) ? substr($trimmed, strlen($full)) : $trimmed;
+    if (!preg_match('/^[A-Za-z0-9._@#!-]{3,28}$/', $suffix)) {
+        return ['valid' => false, 'error' => 'Suffix must be 3-28 safe characters (letters, digits, . _ - @ # !).'];
+    }
+    return ['valid' => true, 'value' => $full . $suffix, 'suffix' => $suffix];
+}
+
+function randomPrefixedUserId(string $prefix, int $len = 8): string {
+    $base = rtrim((string) preg_replace('/[^A-Z0-9-]/', '', strtoupper(trim($prefix))), '-') ?: 'NGT';
+    $u = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; $l = 'abcdefghijkmnopqrstuvwxyz'; $d = '23456789'; $s = '._-@#!';
+    $pool = $u . $l . $d . $s;
+    $out = [$u[random_int(0, strlen($u) - 1)], $l[random_int(0, strlen($l) - 1)], $d[random_int(0, strlen($d) - 1)], $s[random_int(0, strlen($s) - 1)]];
+    while (count($out) < max(5, min(20, $len))) $out[] = $pool[random_int(0, strlen($pool) - 1)];
+    shuffle($out);
+    return $base . '-' . implode('', $out);
+}
+
+function calcProrated(float $curPrice, float $newPrice, ?string $expiryIso, int $cycleDays = 30): array {
+    $cycle = max(1, $cycleDays);
+    $daysLeft = $cycle;
+    if ($expiryIso) {
+        $ts = strtotime(str_contains($expiryIso, 'T') ? $expiryIso : $expiryIso . ' 23:59:59 UTC');
+        if ($ts && $ts > time()) {
+            $daysLeft = min($cycle, max(1, (int) ceil(($ts - time()) / 86400)));
+        }
+    }
+    $unused = (int) round(($curPrice / $cycle) * $daysLeft);
+    $newCost = (int) round(($newPrice / $cycle) * $daysLeft);
+    $delta = $newCost - $unused;
+    $type = $newPrice > $curPrice ? 'upgrade' : ($newPrice < $curPrice ? 'downgrade' : 'lateral');
+    return [
+        'changeType' => $type, 'daysRemaining' => $daysLeft, 'cycleDays' => $cycle,
+        'proratedCharge' => $delta > 0 ? $delta : 0, 'creditAmount' => $delta < 0 ? abs($delta) : 0,
+    ];
+}
+
+function pushNotifPhp(PDO $pdo, ?int $branchId, string $targetRole, string $title, string $body, string $category, ?int $targetUserId = null, ?int $targetCustomerId = null, ?string $linkView = null): void {
+    try {
+        $pdo->prepare('INSERT INTO portal_notifications (branch_id, target_user_id, target_customer_id, target_role, title, body, category, link_view, read_by_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$branchId, $targetUserId, $targetCustomerId, $targetRole, substr($title, 0, 150), substr($body, 0, 400), $category, $linkView, '[]']);
+    } catch (Throwable $e) {
+        // Non-fatal
+    }
+}
+
+function recordPaymentPhp(PDO $pdo, int $branchId, int $customerId, string $purpose, float $amount, string $method, string $ref, string $status, ?int $invoiceId = null, ?string $invoiceNo = null, ?int $pkgChangeId = null, ?string $acctId = null, ?string $notes = null): void {
+    try {
+        $pdo->prepare('INSERT INTO payment_records (branch_id, customer_id, invoice_id, invoice_number, package_change_id, purpose, amount, method, account_identifier, transaction_ref, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$branchId, $customerId, $invoiceId, $invoiceNo, $pkgChangeId, $purpose, $amount, $method, $acctId, $ref, $status, $notes]);
+    } catch (Throwable $e) {
+        // Non-fatal
     }
 }
 
@@ -328,6 +416,15 @@ function mapCustomer(array $r): array {
         'cnicBackDataUrl' => (string) ($r['cnic_back_data_url'] ?? ''),
         'authProvider' => $r['auth_provider'] ?: 'local',
         'googleUid' => $r['google_uid'] ?? null,
+        'gpsLat' => isset($r['gps_lat']) && $r['gps_lat'] !== null ? (float) $r['gps_lat'] : null,
+        'gpsLng' => isset($r['gps_lng']) && $r['gps_lng'] !== null ? (float) $r['gps_lng'] : null,
+        'gpsAccuracyMeters' => isset($r['gps_accuracy_meters']) && $r['gps_accuracy_meters'] !== null ? (int) $r['gps_accuracy_meters'] : null,
+        'gpsCapturedAt' => $r['gps_captured_at'] ?? null,
+        'createdByUserId' => isset($r['created_by_user_id']) && $r['created_by_user_id'] !== null ? (int) $r['created_by_user_id'] : null,
+        'createdByRole' => $r['created_by_role'] ?? null,
+        'approvedByUserId' => isset($r['approved_by_user_id']) && $r['approved_by_user_id'] !== null ? (int) $r['approved_by_user_id'] : null,
+        'approvedAt' => $r['approved_at'] ?? null,
+        'approvalState' => $r['approval_state'] ?? 'approved',
         'createdAt' => (string) ($r['created_at'] ?? gmdate('c')),
     ];
 }
@@ -360,6 +457,15 @@ function mapNcr(array $r): array {
         'staffRemarks' => (string) ($r['staff_remarks'] ?? ''),
         'internalNotes' => (string) ($r['internal_notes'] ?? ''),
         'updates' => json_decode((string) ($r['updates_json'] ?? '[]'), true) ?: [],
+        'gpsLat' => isset($r['gps_lat']) && $r['gps_lat'] !== null ? (float) $r['gps_lat'] : null,
+        'gpsLng' => isset($r['gps_lng']) && $r['gps_lng'] !== null ? (float) $r['gps_lng'] : null,
+        'gpsAccuracyMeters' => isset($r['gps_accuracy_meters']) && $r['gps_accuracy_meters'] !== null ? (int) $r['gps_accuracy_meters'] : null,
+        'gpsCapturedAt' => $r['gps_captured_at'] ?? null,
+        'createdByUserId' => isset($r['created_by_user_id']) && $r['created_by_user_id'] !== null ? (int) $r['created_by_user_id'] : null,
+        'createdByRole' => $r['created_by_role'] ?? null,
+        'portalUserId' => isset($r['portal_user_id']) && $r['portal_user_id'] !== null ? (int) $r['portal_user_id'] : null,
+        'customerId' => isset($r['customer_id']) && $r['customer_id'] !== null ? (int) $r['customer_id'] : null,
+        'approvalState' => $r['approval_state'] ?? 'approved',
         'createdAt' => (string) ($r['created_at'] ?? gmdate('c')),
         'updatedAt' => (string) ($r['updated_at'] ?? gmdate('c')),
     ];
@@ -412,9 +518,28 @@ function auditLog(PDO $pdo, ?int $branchId, string $actorName, string $actorRole
     )->execute([$branchId, $actorName, $actorRole, $action, $entityType, $entityId, $details]);
 }
 
+function sanitizePublicBranchPhp(array $b): array {
+    $wa = is_array($b['whatsapp'] ?? null) ? $b['whatsapp'] : [];
+    $smtp = is_array($b['smtp'] ?? null) ? $b['smtp'] : [];
+    $pg = is_array($b['paymentGateway'] ?? null) ? $b['paymentGateway'] : [];
+    $b['whatsapp'] = [
+        'phoneNumberId' => (string) ($wa['phoneNumberId'] ?? ''),
+        'displayPhone' => (string) ($wa['displayPhone'] ?? ($b['phone'] ?? '')),
+        'wabaId' => '',
+        'coexistenceEnabled' => !empty($wa['coexistenceEnabled']),
+        'connected' => !empty($wa['connected']),
+        'linkMode' => (string) ($wa['linkMode'] ?? 'web_qr'),
+        'qrStatus' => !empty($wa['connected']) ? 'connected' : 'disconnected',
+        'linkedAccountName' => (string) ($wa['linkedAccountName'] ?? ($b['name'] ?? '')),
+    ];
+    $b['smtp'] = array_merge($smtp, ['username' => '']);
+    $b['paymentGateway'] = array_merge($pg, ['jazzcashMerchantId' => '', 'easypaisaStoreId' => '']);
+    return $b;
+}
+
 // ---------- PUBLIC SITE DATA (EXACT REACT CONTRACT) ----------
 if ($route === '/public/site-data' && $method === 'GET') {
-    $branches = array_map('mapBranch', $pdo->query('SELECT * FROM branches WHERE is_active = 1 ORDER BY id ASC')->fetchAll());
+    $branches = array_map('sanitizePublicBranchPhp', array_map('mapBranch', $pdo->query('SELECT * FROM branches WHERE is_active = 1 ORDER BY id ASC')->fetchAll()));
     $packages = array_map('mapPackage', $pdo->query('SELECT * FROM packages WHERE is_active = 1 ORDER BY category ASC, speed_mbps ASC')->fetchAll());
     $coverage = array_map('mapCoverage', $pdo->query('SELECT * FROM coverage_areas ORDER BY city ASC, area_name ASC')->fetchAll());
     $cmsRow = $pdo->query('SELECT cms_json FROM site_cms WHERE id = 1 LIMIT 1')->fetch();
@@ -698,7 +823,13 @@ if ($route === '/bootstrap' && $method === 'GET') {
 
     $branches = array_map('mapBranch', $pdo->query('SELECT * FROM branches ORDER BY id ASC')->fetchAll());
     $packages = array_map('mapPackage', $pdo->query('SELECT * FROM packages ORDER BY category ASC, speed_mbps ASC')->fetchAll());
-    $coverage = array_map('mapCoverage', $pdo->query('SELECT * FROM coverage_areas ORDER BY city ASC, area_name ASC')->fetchAll());
+    if ($scopeBranchId !== null && !$isCust) {
+        $covStmt = $pdo->prepare('SELECT * FROM coverage_areas WHERE branch_id = ? ORDER BY city ASC, area_name ASC');
+        $covStmt->execute([$scopeBranchId]);
+        $coverage = array_map('mapCoverage', $covStmt->fetchAll());
+    } else {
+        $coverage = array_map('mapCoverage', $pdo->query('SELECT * FROM coverage_areas ORDER BY city ASC, area_name ASC')->fetchAll());
+    }
     $cmsRow = $pdo->query('SELECT cms_json FROM site_cms WHERE id = 1 LIMIT 1')->fetch();
     $siteCms = $cmsRow ? json_decode((string) $cmsRow['cms_json'], true) : null;
 
@@ -931,7 +1062,7 @@ if ($route === '/bootstrap' && $method === 'GET') {
         'pendingUsers' => $pendingUsers,
         'assignableStaff' => $assignableStaff,
         'branches' => $branches,
-        'publicBranches' => array_values(array_filter($branches, fn ($b) => $b['isActive'])),
+        'publicBranches' => array_values(array_map('sanitizePublicBranchPhp', array_filter($branches, fn ($b) => $b['isActive']))),
         'packages' => $packages,
         'publicPackages' => array_values(array_filter($packages, fn ($p) => $p['isActive'])),
         'coverageAreas' => $coverage,
@@ -951,6 +1082,107 @@ if ($route === '/bootstrap' && $method === 'GET') {
         'apiKeys' => $mappedApiKeys,
         'auditLogs' => $mappedAudit,
         'ncrRequests' => $ncrRequests,
+        'packageChangeRequests' => (function () use ($pdo, $isCust, $actor, $scopeBranchId) {
+            try {
+                if ($isCust) {
+                    $s = $pdo->prepare('SELECT * FROM package_change_requests WHERE customer_id = ? ORDER BY id DESC');
+                    $s->execute([(int) ($actor['customer_id'] ?? 0)]);
+                } elseif ($scopeBranchId === null) {
+                    $s = $pdo->query('SELECT * FROM package_change_requests ORDER BY id DESC LIMIT 100');
+                } else {
+                    $s = $pdo->prepare('SELECT * FROM package_change_requests WHERE branch_id = ? ORDER BY id DESC LIMIT 100');
+                    $s->execute([$scopeBranchId]);
+                }
+                return array_map(fn ($r) => [
+                    'id' => (int) $r['id'], 'branchId' => (int) $r['branch_id'], 'customerId' => (int) $r['customer_id'],
+                    'fromPackageId' => (int) $r['from_package_id'], 'fromPackageName' => $r['from_package_name'], 'fromPackagePrice' => (float) $r['from_package_price'],
+                    'toPackageId' => (int) $r['to_package_id'], 'toPackageName' => $r['to_package_name'], 'toPackagePrice' => (float) $r['to_package_price'],
+                    'changeType' => $r['change_type'], 'daysRemaining' => (int) $r['days_remaining'], 'cycleDays' => (int) $r['cycle_days'],
+                    'proratedCharge' => (float) $r['prorated_charge'], 'creditAmount' => (float) $r['credit_amount'],
+                    'paymentProvider' => $r['payment_provider'], 'accountIdentifier' => $r['account_identifier'],
+                    'gatewayMode' => $r['gateway_mode'], 'mpinRequestRef' => $r['mpin_request_ref'],
+                    'status' => $r['status'], 'statusNote' => (string) ($r['status_note'] ?? ''),
+                    'requestedAt' => (string) $r['requested_at'], 'respondedAt' => $r['responded_at'],
+                ], $s->fetchAll());
+            } catch (Throwable $e) { return []; }
+        })(),
+        'paymentRecords' => (function () use ($pdo, $isCust, $actor, $scopeBranchId) {
+            try {
+                if ($isCust) {
+                    $s = $pdo->prepare('SELECT * FROM payment_records WHERE customer_id = ? ORDER BY id DESC LIMIT 100');
+                    $s->execute([(int) ($actor['customer_id'] ?? 0)]);
+                } elseif ($scopeBranchId === null) {
+                    $s = $pdo->query('SELECT * FROM payment_records ORDER BY id DESC LIMIT 150');
+                } else {
+                    $s = $pdo->prepare('SELECT * FROM payment_records WHERE branch_id = ? ORDER BY id DESC LIMIT 150');
+                    $s->execute([$scopeBranchId]);
+                }
+                return array_map(fn ($r) => [
+                    'id' => (int) $r['id'], 'branchId' => (int) $r['branch_id'], 'customerId' => (int) $r['customer_id'],
+                    'invoiceId' => $r['invoice_id'] !== null ? (int) $r['invoice_id'] : null,
+                    'invoiceNumber' => $r['invoice_number'],
+                    'packageChangeId' => $r['package_change_id'] !== null ? (int) $r['package_change_id'] : null,
+                    'purpose' => $r['purpose'], 'amount' => (float) $r['amount'], 'method' => $r['method'],
+                    'accountIdentifier' => $r['account_identifier'], 'transactionRef' => $r['transaction_ref'],
+                    'status' => $r['status'], 'notes' => (string) ($r['notes'] ?? ''), 'createdAt' => (string) $r['created_at'],
+                ], $s->fetchAll());
+            } catch (Throwable $e) { return []; }
+        })(),
+        'newsAnnouncements' => (function () use ($pdo, $actor, $scopeBranchId, $isCust) {
+            try {
+                $rows = $pdo->query('SELECT * FROM news_announcements WHERE is_active = 1 ORDER BY id DESC LIMIT 60')->fetchAll();
+                $role = $actor['role'];
+                $out = [];
+                foreach ($rows as $r) {
+                    if ($r['expires_at'] && strtotime((string) $r['expires_at']) < time()) continue;
+                    $bId = $r['branch_id'] !== null ? (int) $r['branch_id'] : null;
+                    if ($role !== 'super-admin' && $bId !== null && $bId !== $scopeBranchId) continue;
+                    $aud = $r['audience'];
+                    $ok = $role === 'super-admin'
+                        || ($role === 'branch-manager' && in_array($aud, ['all', 'managers'], true))
+                        || (isStaffRolePhp($role) && in_array($aud, ['all', 'staff', 'staff_and_customers'], true))
+                        || ($isCust && in_array($aud, ['all', 'customers', 'staff_and_customers'], true));
+                    if (!$ok) continue;
+                    $out[] = [
+                        'id' => (int) $r['id'], 'branchId' => $bId, 'title' => $r['title'], 'message' => $r['message'],
+                        'audience' => $aud, 'severity' => $r['severity'],
+                        'createdByUserId' => (int) $r['created_by_user_id'], 'createdByName' => $r['created_by_name'],
+                        'createdByRole' => $r['created_by_role'], 'isActive' => (bool) $r['is_active'],
+                        'expiresAt' => $r['expires_at'], 'createdAt' => (string) $r['created_at'],
+                    ];
+                }
+                return $out;
+            } catch (Throwable $e) { return []; }
+        })(),
+        'portalNotifications' => (function () use ($pdo, $actor, $scopeBranchId, $isCust) {
+            try {
+                $rows = $pdo->query('SELECT * FROM portal_notifications ORDER BY id DESC LIMIT 120')->fetchAll();
+                $role = $actor['role']; $uid = (int) $actor['user_id']; $cid = (int) ($actor['customer_id'] ?? 0);
+                $out = [];
+                foreach ($rows as $r) {
+                    $tu = $r['target_user_id'] !== null ? (int) $r['target_user_id'] : null;
+                    $tc = $r['target_customer_id'] !== null ? (int) $r['target_customer_id'] : null;
+                    $bId = $r['branch_id'] !== null ? (int) $r['branch_id'] : null;
+                    if ($tu !== null && $tu !== $uid) continue;
+                    if ($tc !== null && $tc !== $cid) continue;
+                    if ($role !== 'super-admin' && $bId !== null && $bId !== $scopeBranchId) continue;
+                    $tr = $r['target_role'];
+                    $ok = $role === 'super-admin' || $tr === 'all'
+                        || ($role === 'branch-manager' && ($tr === 'branch-manager' || $tu === $uid))
+                        || (isStaffRolePhp($role) && ($tr === 'staff' || $tu === $uid))
+                        || ($isCust && ($tr === 'customer' || $tc === $cid));
+                    if (!$ok) continue;
+                    $out[] = [
+                        'id' => (int) $r['id'], 'branchId' => $bId, 'targetUserId' => $tu, 'targetCustomerId' => $tc,
+                        'targetRole' => $tr, 'title' => $r['title'], 'body' => $r['body'], 'category' => $r['category'],
+                        'linkView' => $r['link_view'], 'readByUserIds' => json_decode((string) ($r['read_by_json'] ?? '[]'), true) ?: [],
+                        'createdAt' => (string) $r['created_at'],
+                    ];
+                    if (count($out) >= 60) break;
+                }
+                return $out;
+            } catch (Throwable $e) { return []; }
+        })(),
         'siteCms' => $siteCms,
     ]);
 }
@@ -1059,22 +1291,32 @@ if ($route === '/ncr' && $method === 'POST') {
     if (strlen((string) ($b['fullName'] ?? '')) < 2 || strlen($cnic) !== 13 || strlen($mobile) !== 11 || empty($b['termsAgreed'])) {
         respond(['error' => 'Valid name, 13-digit CNIC, 11-digit mobile, and Terms agreement are required.'], 400);
     }
+    $pkgId = !empty($b['packageId']) ? (int) $b['packageId'] : null;
+    $resolvedBranchId = !empty($b['branchId']) ? (int) $b['branchId'] : null;
+    if ($pkgId !== null) {
+        $pLookup = $pdo->prepare('SELECT branch_id, name FROM packages WHERE id = ? LIMIT 1');
+        $pLookup->execute([$pkgId]);
+        $pRow = $pLookup->fetch();
+        if ($pRow && $pRow['branch_id'] !== null) {
+            $resolvedBranchId = (int) $pRow['branch_id'];
+        }
+    }
     $ref = 'NCR-' . gmdate('Y') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
     $pdo->prepare(
         "INSERT INTO ncr_requests (reference_number, branch_id, full_name, father_name, cnic, mobile, email, service_type, city, province, postal_code, address, package_id, package_name, payment_method, cnic_front_data_url, cnic_back_data_url, terms_agreed, read_terms, status, updates_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'new', ?)"
     )->execute([
-        $ref, !empty($b['branchId']) ? (int) $b['branchId'] : null,
+        $ref, $resolvedBranchId,
         trim((string) $b['fullName']), trim((string) ($b['fatherName'] ?? '')),
         $cnic, $mobile, trim((string) ($b['email'] ?? '')),
         $b['serviceType'] ?? 'residential', trim((string) ($b['city'] ?? '')),
         trim((string) ($b['province'] ?? '')), trim((string) ($b['postalCode'] ?? '')),
-        trim((string) ($b['address'] ?? '')), !empty($b['packageId']) ? (int) $b['packageId'] : null,
+        trim((string) ($b['address'] ?? '')), $pkgId,
         trim((string) ($b['packageName'] ?? 'Standard Plan')), $b['paymentMethod'] ?? 'cash',
         (string) ($b['cnicFrontDataUrl'] ?? ''), (string) ($b['cnicBackDataUrl'] ?? ''),
         json_encode([['id' => 'upd-' . time(), 'actorName' => trim((string) $b['fullName']), 'actorRole' => 'customer', 'status' => 'new', 'note' => 'Submitted online NCR.', 'createdAt' => gmdate('c')]]),
     ]);
-    respond(['id' => (int) $pdo->lastInsertId(), 'referenceNumber' => $ref, 'status' => 'new'], 201);
+    respond(['id' => (int) $pdo->lastInsertId(), 'referenceNumber' => $ref, 'branchId' => $resolvedBranchId, 'status' => 'new'], 201);
 }
 
 if ($route === '/ncr' && $method === 'GET') {
@@ -1424,8 +1666,12 @@ if (preg_match('#^/branches/(\d+)$#', $route, $m) && $method === 'PATCH') {
     }
     foreach (['smtp' => 'smtp_json', 'whatsapp' => 'whatsapp_json', 'paymentGateway' => 'payment_gateway_json', 'socialLinks' => 'social_links_json'] as $jsonKey => $col) {
         if (isset($b[$jsonKey]) && is_array($b[$jsonKey])) {
+            $incoming = $b[$jsonKey];
+            if ($jsonKey === 'whatsapp') {
+                unset($incoming['pairingToken'], $incoming['bridgeUrl'], $incoming['bridgeApiKeyPreview'], $incoming['bridgeConfigured']);
+            }
             $existing = json_decode((string) ($row[$col] ?? '{}'), true);
-            $merged = array_merge(is_array($existing) ? $existing : [], $b[$jsonKey]);
+            $merged = array_merge(is_array($existing) ? $existing : [], $incoming);
             $fields[] = "`{$col}` = ?";
             $params[] = json_encode($merged);
         }
@@ -1495,7 +1741,9 @@ if (preg_match('#^/packages/(\d+)$#', $route, $m) && $method === 'PATCH') {
     $pStmt->execute([$id]);
     $pkg = $pStmt->fetch();
     if (!$pkg) respond(['error' => 'Package not found.'], 404);
-    if ($actor['role'] !== 'super-admin' && (int) $pkg['branch_id'] !== scopeActorBranchId($actor)) respond(['error' => 'Branch isolation violation.'], 403);
+    if ($actor['role'] !== 'super-admin' && ($pkg['branch_id'] === null || (int) $pkg['branch_id'] !== scopeActorBranchId($actor))) {
+        respond(['error' => $pkg['branch_id'] === null ? 'Global HQ packages can only be edited by Super Admin. Use Clone for Branch to customize pricing.' : 'Branch isolation violation.'], 403);
+    }
     $b = getJsonBody();
     $fields = []; $params = [];
     if ($actor['role'] === 'super-admin' && array_key_exists('branchId', $b)) { $fields[] = 'branch_id = ?'; $params[] = $b['branchId'] ? (int) $b['branchId'] : null; }
@@ -1526,7 +1774,9 @@ if (preg_match('#^/packages/(\d+)$#', $route, $m) && $method === 'DELETE') {
     $pStmt->execute([$id]);
     $pkg = $pStmt->fetch();
     if (!$pkg) respond(['error' => 'Package not found.'], 404);
-    if ($actor['role'] !== 'super-admin' && (int) $pkg['branch_id'] !== scopeActorBranchId($actor)) respond(['error' => 'Branch isolation violation.'], 403);
+    if ($actor['role'] !== 'super-admin' && ($pkg['branch_id'] === null || (int) $pkg['branch_id'] !== scopeActorBranchId($actor))) {
+        respond(['error' => $pkg['branch_id'] === null ? 'Global HQ packages can only be deleted by Super Admin.' : 'Branch isolation violation.'], 403);
+    }
     $pdo->prepare('DELETE FROM packages WHERE id = ?')->execute([$id]);
     respond(['ok' => true, 'deletedId' => $id]);
 }
@@ -1633,6 +1883,24 @@ if (preg_match('#^/customers/(\d+)$#', $route, $m) && $method === 'PATCH') {
         if (isset($b[$k]) && is_string($b[$k])) { $fields[] = "`{$col}` = ?"; $params[] = trim($b[$k]); }
     }
     if (!empty($b['packageId'])) { $fields[] = 'package_id = ?'; $params[] = (int) $b['packageId']; }
+    if (!empty($b['customerCode']) && in_array($actor['role'], ['super-admin', 'branch-manager'], true)) {
+        $brStmt = $pdo->prepare('SELECT prefix FROM branches WHERE id = ? LIMIT 1');
+        $brStmt->execute([(int) $cust['branch_id']]);
+        $pfx = (string) ($brStmt->fetchColumn() ?: 'NGT');
+        $chk = validatePrefixedUserId($pfx, (string) $b['customerCode']);
+        if (!$chk['valid']) respond(['error' => $chk['error']], 400);
+        $fields[] = 'customer_code = ?'; $params[] = $chk['value'];
+    }
+    if (!empty($b['radiusUsername']) && in_array($actor['role'], ['super-admin', 'branch-manager'], true)) {
+        $brStmt = $pdo->prepare('SELECT prefix FROM branches WHERE id = ? LIMIT 1');
+        $brStmt->execute([(int) $cust['branch_id']]);
+        $pfx = (string) ($brStmt->fetchColumn() ?: 'NGT');
+        $chk = validatePrefixedUserId($pfx, (string) $b['radiusUsername']);
+        if (!$chk['valid']) respond(['error' => $chk['error']], 400);
+        $fields[] = 'radius_username = ?'; $params[] = $chk['value'];
+    }
+    if (array_key_exists('gpsLat', $b)) { $fields[] = 'gps_lat = ?'; $params[] = ($b['gpsLat'] === '' || $b['gpsLat'] === null) ? null : (float) $b['gpsLat']; }
+    if (array_key_exists('gpsLng', $b)) { $fields[] = 'gps_lng = ?'; $params[] = ($b['gpsLng'] === '' || $b['gpsLng'] === null) ? null : (float) $b['gpsLng']; }
     if (isset($b['connectionPhase']) && in_array($b['connectionPhase'], ['requested', 'in_process', 'active'], true)) {
         $fields[] = 'connection_phase = ?'; $params[] = $b['connectionPhase'];
         if (!isset($b['status'])) {
@@ -1751,6 +2019,9 @@ if (preg_match('#^/invoices/(\d+)/pay$#', $route, $m) && $method === 'POST') {
     $pdo->prepare("UPDATE invoices SET status = 'paid', paid_at = UTC_TIMESTAMP(), payment_method = ?, transaction_id = ? WHERE id = ?")->execute([$pm, $tx, $id]);
     $newExpiry = gmdate('Y-m-d', time() + 30 * 86400);
     $pdo->prepare("UPDATE customers SET radius_expiry = ?, status = 'active', connection_phase = 'active' WHERE id = ?")->execute([$newExpiry, (int) $inv['customer_id']]);
+    recordPaymentPhp($pdo, (int) $inv['branch_id'], (int) $inv['customer_id'], 'invoice', (float) $inv['total_amount'], $pm, $tx, 'completed', $id, (string) $inv['invoice_number'], null, null, "Invoice {$inv['invoice_number']} paid via {$pm}");
+    pushNotifPhp($pdo, (int) $inv['branch_id'], 'customer', "Payment Received ({$inv['invoice_number']})", "PKR {$inv['total_amount']} paid via {$pm} (Ref: {$tx}).", 'payment', null, (int) $inv['customer_id']);
+    pushNotifPhp($pdo, (int) $inv['branch_id'], 'branch-manager', "Invoice Paid ({$inv['invoice_number']})", "PKR {$inv['total_amount']} received via {$pm}.", 'payment', null, null, 'invoices');
     respond(['ok' => true, 'transactionId' => $tx, 'newExpiry' => $newExpiry]);
 }
 
@@ -1825,6 +2096,598 @@ if ($route === '/leads' && $method === 'POST') {
     $pdo->prepare("INSERT INTO sales_leads (branch_id, name, phone, email, address, source, status, notes) VALUES (?, ?, ?, ?, ?, ?, 'new', ?)")
         ->execute([$branchId, trim((string) ($b['name'] ?? '')), trim((string) ($b['phone'] ?? '')), trim((string) ($b['email'] ?? '')), trim((string) ($b['address'] ?? '')), $b['source'] ?? 'online', trim((string) ($b['notes'] ?? ''))]);
     respond(['id' => (int) $pdo->lastInsertId(), 'ok' => true], 201);
+}
+
+// ---------- PUBLIC CUSTOMER REGISTRATION (FIXED PHP BRIDGE) ----------
+if ($route === '/auth/register' && $method === 'POST') {
+    $b = getJsonBody();
+    $name = trim((string) ($b['name'] ?? ''));
+    $email = strtolower(trim((string) ($b['email'] ?? '')));
+    $phone = trim((string) ($b['phone'] ?? ''));
+    $cnic = trim((string) ($b['cnic'] ?? ''));
+    $address = trim((string) ($b['address'] ?? ''));
+    $branchId = (int) ($b['branchId'] ?? 0);
+    $areaId = !empty($b['areaId']) ? (int) $b['areaId'] : null;
+    $packageId = !empty($b['packageId']) ? (int) $b['packageId'] : null;
+    $password = (string) ($b['password'] ?? '');
+    if ($name === '' || $email === '' || $phone === '' || $address === '' || $branchId <= 0 || $password === '') {
+        respond(['error' => 'Name, email, phone, address, branch, and password are required.'], 400);
+    }
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) respond(['error' => 'Enter a valid email address.'], 400);
+    if (strlen($password) < 8) respond(['error' => 'Password must be at least 8 characters.'], 400);
+    $bStmt = $pdo->prepare('SELECT * FROM branches WHERE id = ? AND is_active = 1 LIMIT 1');
+    $bStmt->execute([$branchId]);
+    $branch = $bStmt->fetch();
+    if (!$branch) respond(['error' => 'Selected branch is unavailable.'], 400);
+    $chk = $pdo->prepare('SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1');
+    $chk->execute([$email]);
+    if ($chk->fetch()) respond(['error' => 'An account with this email already exists.'], 409);
+    if (!$packageId) {
+        $pStmt = $pdo->prepare('SELECT id FROM packages WHERE is_active = 1 AND (branch_id = ? OR branch_id IS NULL) ORDER BY id ASC LIMIT 1');
+        $pStmt->execute([$branchId]);
+        $packageId = (int) ($pStmt->fetchColumn() ?: 1);
+    }
+    $countStmt = $pdo->prepare('SELECT COUNT(*) FROM customers WHERE branch_id = ?');
+    $countStmt->execute([$branchId]);
+    $seq = (int) $countStmt->fetchColumn() + 1;
+    $code = $branch['prefix'] . '-' . str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
+    $slug = substr((string) preg_replace('/[^a-z0-9]/', '', strtolower($name)), 0, 10) ?: 'user';
+    $radiusUser = strtolower((string) $branch['code']) . '_' . $slug . '_' . random_int(100, 999);
+    $expiry = gmdate('Y-m-d', strtotime('+30 days'));
+    $pdo->prepare("INSERT INTO customers (branch_id, customer_code, name, email, phone, cnic, address, area_id, package_id, connection_type, radius_username, status, connection_phase, billing_day, radius_expiry, kyc_verified, profile_completed, approval_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PPPoE', ?, 'pending', 'requested', 1, ?, 0, 1, 'pending_approval')")
+        ->execute([$branchId, $code, $name, $email, $phone, $cnic !== '' ? $cnic : 'Pending', $address, $areaId, $packageId, $radiusUser, $expiry]);
+    $custId = (int) $pdo->lastInsertId();
+    $hash = password_hash($password, PASSWORD_BCRYPT);
+    $pdo->prepare("INSERT INTO users (branch_id, customer_id, role, name, email, phone, password_hash, is_active, approval_status) VALUES (?, ?, 'customer', ?, ?, ?, ?, 0, 'pending')")
+        ->execute([$branchId, $custId, $name, $email, $phone, $hash]);
+    pushNotifPhp($pdo, $branchId, 'branch-manager', 'New Customer Registration', "{$name} ({$code}) registered online and is awaiting approval.", 'customer', null, null, 'users');
+    logAudit($pdo, $branchId, $name, 'customer', 'REGISTER_CUSTOMER', 'customer', $code, "Self-registered {$name} ({$email})");
+    respond(['ok' => true, 'customerCode' => $code, 'status' => 'pending', 'message' => 'Registration submitted! Your branch manager will review and approve your account.'], 201);
+}
+
+// ---------- PUBLIC COVERAGE CHECK ----------
+if ($route === '/v1/coverage/check' && $method === 'GET') {
+    $q = strtolower(trim((string) ($_GET['q'] ?? '')));
+    $rows = $pdo->query('SELECT * FROM coverage_areas ORDER BY city ASC, area_name ASC')->fetchAll();
+    $matches = [];
+    foreach ($rows as $r) {
+        if ($q !== '' && (str_contains(strtolower((string) $r['area_name']), $q) || str_contains(strtolower((string) $r['city']), $q))) {
+            $matches[] = mapCoverage($r);
+        }
+    }
+    $avail = 'unavailable';
+    foreach ($matches as $m) {
+        if ($m['status'] === 'active') { $avail = 'available'; break; }
+        if ($m['status'] === 'planned' || $m['status'] === 'under_construction') $avail = 'coming_soon';
+    }
+    respond(['matches' => $matches, 'availability' => $avail]);
+}
+
+// ---------- GENERATE RANDOM PREFIXED USER ID ----------
+if (preg_match('#^/branches/(\d+)/generate-user-id$#', $route, $m) && $method === 'GET') {
+    $actor = requireAuth($pdo);
+    if ($actor['role'] === 'customer') respond(['error' => 'Forbidden'], 403);
+    $bId = $actor['role'] === 'super-admin' ? (int) $m[1] : (scopeActorBranchId($actor) ?: 1);
+    $bStmt = $pdo->prepare('SELECT prefix FROM branches WHERE id = ? LIMIT 1');
+    $bStmt->execute([$bId]);
+    $prefix = (string) ($bStmt->fetchColumn() ?: 'NGT');
+    respond(['prefix' => $prefix, 'userId' => randomPrefixedUserId($prefix, 8)]);
+}
+
+// ---------- APPROVE / REJECT STAFF-CREATED CUSTOMER ----------
+if (preg_match('#^/customers/(\d+)/approve$#', $route, $m) && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $id = (int) $m[1];
+    $b = getJsonBody();
+    $phase = in_array($b['connectionPhase'] ?? '', ['requested', 'in_process', 'active'], true) ? $b['connectionPhase'] : 'in_process';
+    $status = $phase === 'active' ? 'active' : 'pending';
+    $pdo->prepare("UPDATE customers SET approval_state = 'approved', approved_by_user_id = ?, approved_at = UTC_TIMESTAMP(), kyc_verified = 1, connection_phase = ?, status = ? WHERE id = ?")
+        ->execute([(int) $actor['user_id'], $phase, $status, $id]);
+    $pdo->prepare("UPDATE users SET approval_status = 'approved', is_active = 1 WHERE customer_id = ?")->execute([$id]);
+    $cStmt = $pdo->prepare('SELECT * FROM customers WHERE id = ? LIMIT 1'); $cStmt->execute([$id]); $cRow = $cStmt->fetch();
+    if ($cRow) {
+        pushNotifPhp($pdo, (int) $cRow['branch_id'], 'customer', 'Account Approved', "Your NexGen account ({$cRow['customer_code']}) is approved.", 'customer', null, $id);
+        respond(mapCustomer($cRow));
+    }
+    respond(['ok' => true]);
+}
+
+if (preg_match('#^/customers/(\d+)/reject$#', $route, $m) && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $id = (int) $m[1];
+    $pdo->prepare("UPDATE customers SET approval_state = 'rejected', status = 'terminated' WHERE id = ?")->execute([$id]);
+    $pdo->prepare("UPDATE users SET approval_status = 'rejected', is_active = 0 WHERE customer_id = ?")->execute([$id]);
+    respond(['ok' => true]);
+}
+
+// ---------- INTERNAL NCR ONBOARDING (GPS + PASSWORD + PREFIX USER ID) ----------
+if ($route === '/onboarding/ncr' && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if ($actor['role'] === 'customer') respond(['error' => 'Forbidden'], 403);
+    $b = getJsonBody();
+    $fullName = trim((string) ($b['fullName'] ?? ''));
+    $email = strtolower(trim((string) ($b['email'] ?? '')));
+    $mobile = trim((string) ($b['mobile'] ?? ''));
+    $cnic = trim((string) ($b['cnic'] ?? ''));
+    $address = trim((string) ($b['address'] ?? ''));
+    $city = trim((string) ($b['city'] ?? ''));
+    $portalPass = trim((string) ($b['portalPassword'] ?? ''));
+    if ($fullName === '' || $email === '' || $mobile === '' || $address === '' || strlen($portalPass) < 8) {
+        respond(['error' => 'Full name, email, mobile, address, and portal password (8+ chars) are required.'], 400);
+    }
+    $chk = $pdo->prepare('SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1'); $chk->execute([$email]);
+    if ($chk->fetch()) respond(['error' => 'An account with this email already exists.'], 409);
+    $branchId = $actor['role'] === 'super-admin' ? ((int) ($b['branchId'] ?? 1) ?: 1) : (scopeActorBranchId($actor) ?: 1);
+    $bStmt = $pdo->prepare('SELECT * FROM branches WHERE id = ? LIMIT 1'); $bStmt->execute([$branchId]); $branch = $bStmt->fetch();
+    if (!$branch) respond(['error' => 'Branch not found.'], 400);
+    $customCode = trim((string) ($b['customUserId'] ?? ''));
+    if ($customCode !== '') {
+        $check = validatePrefixedUserId((string) $branch['prefix'], $customCode);
+        if (!$check['valid']) respond(['error' => $check['error']], 400);
+        $code = $check['value'];
+    } else {
+        $code = $branch['prefix'] . '-' . str_pad((string) ((int) $pdo->query("SELECT COUNT(*) FROM customers WHERE branch_id = {$branchId}")->fetchColumn() + 1), 5, '0', STR_PAD_LEFT);
+    }
+    $isStaff = isStaffRolePhp($actor['role']);
+    $phase = $isStaff ? 'requested' : (!empty($b['activateNow']) ? 'active' : 'in_process');
+    $status = $phase === 'active' ? 'active' : 'pending';
+    $approvalState = $isStaff ? 'pending_approval' : 'approved';
+    $gpsLat = isset($b['gpsLat']) && $b['gpsLat'] !== '' ? (float) $b['gpsLat'] : null;
+    $gpsLng = isset($b['gpsLng']) && $b['gpsLng'] !== '' ? (float) $b['gpsLng'] : null;
+    $gpsAcc = isset($b['gpsAccuracyMeters']) && $b['gpsAccuracyMeters'] !== '' ? (int) $b['gpsAccuracyMeters'] : null;
+    $pkgId = !empty($b['packageId']) ? (int) $b['packageId'] : 1;
+    $pdo->prepare('INSERT INTO customers (branch_id, customer_code, name, father_name, email, phone, cnic, city, province, postal_code, address, area_id, package_id, connection_type, radius_username, status, connection_phase, billing_day, radius_expiry, kyc_verified, profile_completed, cnic_front_data_url, cnic_back_data_url, gps_lat, gps_lng, gps_accuracy_meters, gps_captured_at, created_by_user_id, created_by_role, approval_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$branchId, $code, $fullName, trim((string) ($b['fatherName'] ?? '')), $email, $mobile, $cnic, $city, trim((string) ($b['province'] ?? 'Punjab')), trim((string) ($b['postalCode'] ?? '')), $address, !empty($b['areaId']) ? (int) $b['areaId'] : null, $pkgId, $b['connectionType'] ?? 'PPPoE', $code, $status, $phase, gmdate('Y-m-d', strtotime('+30 days')), $isStaff ? 0 : 1, (string) ($b['cnicFrontDataUrl'] ?? ''), (string) ($b['cnicBackDataUrl'] ?? ''), $gpsLat, $gpsLng, $gpsAcc, $gpsLat !== null ? gmdate('Y-m-d H:i:s') : null, (int) $actor['user_id'], $actor['role'], $approvalState]);
+    $custId = (int) $pdo->lastInsertId();
+    $hash = password_hash($portalPass, PASSWORD_BCRYPT);
+    $pdo->prepare("INSERT INTO users (branch_id, customer_id, role, name, email, phone, password_hash, is_active, approval_status) VALUES (?, ?, 'customer', ?, ?, ?, ?, ?, ?)")
+        ->execute([$branchId, $custId, $fullName, $email, $mobile, $hash, $isStaff ? 0 : 1, $isStaff ? 'pending' : 'approved']);
+    $uId = (int) $pdo->lastInsertId();
+    $ref = 'NCR-' . gmdate('Y') . '-' . str_pad((string) random_int(1000, 99999), 5, '0', STR_PAD_LEFT);
+    $pdo->prepare('INSERT INTO ncr_requests (reference_number, branch_id, customer_id, portal_user_id, full_name, father_name, cnic, mobile, email, service_type, city, province, postal_code, address, package_id, package_name, payment_method, cnic_front_data_url, cnic_back_data_url, terms_agreed, read_terms, status, gps_lat, gps_lng, gps_accuracy_meters, gps_captured_at, created_by_user_id, created_by_role, approval_state, updates_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$ref, $branchId, $custId, $uId, $fullName, trim((string) ($b['fatherName'] ?? '')), $cnic, $mobile, $email, $b['serviceType'] ?? 'residential', $city, trim((string) ($b['province'] ?? 'Punjab')), trim((string) ($b['postalCode'] ?? '')), $address, $pkgId, trim((string) ($b['packageName'] ?? 'Standard Plan')), $b['paymentMethod'] ?? 'cash', (string) ($b['cnicFrontDataUrl'] ?? ''), (string) ($b['cnicBackDataUrl'] ?? ''), $isStaff ? 'new' : 'in_progress', $gpsLat, $gpsLng, $gpsAcc, $gpsLat !== null ? gmdate('Y-m-d H:i:s') : null, (int) $actor['user_id'], $actor['role'], $approvalState, '[]']);
+    if ($isStaff) {
+        pushNotifPhp($pdo, $branchId, 'branch-manager', "Staff NCR Onboarding: {$code}", "{$actor['name']} submitted {$fullName}" . ($gpsLat !== null ? " · GPS {$gpsLat}, {$gpsLng}" : '') . ". Approve to activate.", 'ncr', null, null, 'customers');
+    }
+    logAudit($pdo, $branchId, $actor['name'], $actor['role'], $isStaff ? 'STAFF_ONBOARD_NCR' : 'MANAGER_ONBOARD_NCR', 'customer', $code, "NCR {$ref} created for {$fullName} ({$email})");
+    respond(['ok' => true, 'customerCode' => $code, 'referenceNumber' => $ref, 'approvalState' => $approvalState], 201);
+}
+
+// ---------- CUSTOMER PACKAGE CHANGE (PRORATED + MPIN APPROVAL) ----------
+if ($route === '/customer/package-change' && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if ($actor['role'] !== 'customer' || !$actor['customer_id']) respond(['error' => 'Customer login required.'], 403);
+    $b = getJsonBody();
+    $cid = (int) $actor['customer_id'];
+    $cStmt = $pdo->prepare('SELECT * FROM customers WHERE id = ? LIMIT 1'); $cStmt->execute([$cid]); $cust = $cStmt->fetch();
+    if (!$cust) respond(['error' => 'Customer not found.'], 404);
+    $cpStmt = $pdo->prepare('SELECT * FROM packages WHERE id = ? LIMIT 1'); $cpStmt->execute([(int) $cust['package_id']]); $curPkg = $cpStmt->fetch();
+    $npStmt = $pdo->prepare('SELECT * FROM packages WHERE id = ? AND is_active = 1 LIMIT 1'); $npStmt->execute([(int) ($b['newPackageId'] ?? 0)]); $newPkg = $npStmt->fetch();
+    if (!$curPkg || !$newPkg) respond(['error' => 'Select a valid package.'], 400);
+    $provider = in_array($b['paymentProvider'] ?? '', ['easypaisa', 'jazzcash', 'bank'], true) ? $b['paymentProvider'] : 'easypaisa';
+    $acct = trim((string) ($b['accountIdentifier'] ?? ''));
+    $calc = calcProrated((float) $curPkg['price'], (float) $newPkg['price'], (string) ($cust['radius_expiry'] ?? ''), (int) ($curPkg['validity_days'] ?? 30));
+    if ($calc['proratedCharge'] > 0 && strlen($acct) < 7) respond(['error' => 'Enter a valid wallet mobile number or bank account/IBAN.'], 400);
+    $ref = strtoupper($provider === 'bank' ? 'BNK-FPIN' : ($provider === 'jazzcash' ? 'JC-MPIN' : 'EP-MPIN')) . '-' . random_int(100000, 999999);
+    $status = $calc['proratedCharge'] > 0 ? 'pending_mpin' : 'credit_applied';
+    $note = $calc['proratedCharge'] > 0
+        ? "Payment request of PKR {$calc['proratedCharge']} queued for {$provider} ({$acct}). Approve via MPIN/FPIN in your app (Ref: {$ref})."
+        : "Downgrade applied with credit of PKR {$calc['creditAmount']} for {$calc['daysRemaining']} remaining days.";
+    $pdo->prepare("INSERT INTO package_change_requests (branch_id, customer_id, from_package_id, from_package_name, from_package_price, to_package_id, to_package_name, to_package_price, change_type, days_remaining, cycle_days, prorated_charge, credit_amount, payment_provider, account_identifier, gateway_mode, mpin_request_ref, status, status_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sandbox_awaiting_gateway', ?, ?, ?)")
+        ->execute([(int) $cust['branch_id'], $cid, (int) $curPkg['id'], $curPkg['name'], (float) $curPkg['price'], (int) $newPkg['id'], $newPkg['name'], (float) $newPkg['price'], $calc['changeType'], $calc['daysRemaining'], $calc['cycleDays'], $calc['proratedCharge'], $calc['creditAmount'], $provider, $acct, $ref, $status, $note]);
+    $reqId = (int) $pdo->lastInsertId();
+    if ($calc['proratedCharge'] === 0) {
+        $pdo->prepare('UPDATE customers SET package_id = ? WHERE id = ?')->execute([(int) $newPkg['id'], $cid]);
+        recordPaymentPhp($pdo, (int) $cust['branch_id'], $cid, 'package_downgrade_credit', $calc['creditAmount'], $provider, $ref, 'credited', null, null, $reqId, $acct, $note);
+    } else {
+        recordPaymentPhp($pdo, (int) $cust['branch_id'], $cid, 'package_upgrade', $calc['proratedCharge'], $provider, $ref, 'pending_mpin', null, null, $reqId, $acct, $note);
+    }
+    pushNotifPhp($pdo, (int) $cust['branch_id'], 'customer', 'Package Change Request', $note, 'payment', null, $cid);
+    respond(['ok' => true, 'request' => ['id' => $reqId, 'mpinRequestRef' => $ref, 'status' => $status, 'statusNote' => $note] + $calc], 201);
+}
+
+if (preg_match('#^/customer/package-change/(\d+)/confirm-mpin$#', $route, $m) && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if ($actor['role'] !== 'customer' || !$actor['customer_id']) respond(['error' => 'Forbidden'], 403);
+    $reqId = (int) $m[1];
+    $b = getJsonBody();
+    $decision = ($b['decision'] ?? 'approved') === 'rejected' ? 'rejected' : 'approved';
+    $stmt = $pdo->prepare('SELECT * FROM package_change_requests WHERE id = ? AND customer_id = ? LIMIT 1');
+    $stmt->execute([$reqId, (int) $actor['customer_id']]);
+    $row = $stmt->fetch();
+    if (!$row) respond(['error' => 'Request not found.'], 404);
+    if ($decision === 'approved') {
+        $pdo->prepare("UPDATE package_change_requests SET status = 'approved', responded_at = UTC_TIMESTAMP() WHERE id = ?")->execute([$reqId]);
+        $pdo->prepare('UPDATE customers SET package_id = ? WHERE id = ?')->execute([(int) $row['to_package_id'], (int) $row['customer_id']]);
+        $pdo->prepare("UPDATE payment_records SET status = 'completed' WHERE package_change_id = ?")->execute([$reqId]);
+        pushNotifPhp($pdo, (int) $row['branch_id'], 'branch-manager', 'Customer Package Upgraded', "Customer upgraded to {$row['to_package_name']} ({$row['mpin_request_ref']}).", 'payment', null, null, 'customers');
+    } else {
+        $pdo->prepare("UPDATE package_change_requests SET status = 'rejected', responded_at = UTC_TIMESTAMP() WHERE id = ?")->execute([$reqId]);
+        $pdo->prepare("UPDATE payment_records SET status = 'failed' WHERE package_change_id = ?")->execute([$reqId]);
+    }
+    respond(['ok' => true, 'status' => $decision]);
+}
+
+// ---------- NEWS ANNOUNCEMENTS ----------
+if ($route === '/news' && $method === 'GET') {
+    $actor = requireAuth($pdo);
+    $manage = ($_GET['manage'] ?? '') === '1';
+    $role = $actor['role']; $bId = scopeActorBranchId($actor);
+    if ($manage && in_array($role, ['super-admin', 'branch-manager'], true)) {
+        $rows = $role === 'super-admin'
+            ? $pdo->query('SELECT * FROM news_announcements ORDER BY id DESC')->fetchAll()
+            : (function () use ($pdo, $bId) { $s = $pdo->prepare('SELECT * FROM news_announcements WHERE branch_id = ? OR branch_id IS NULL ORDER BY id DESC'); $s->execute([$bId]); return $s->fetchAll(); })();
+    } else {
+        $rows = $pdo->query('SELECT * FROM news_announcements WHERE is_active = 1 ORDER BY id DESC')->fetchAll();
+    }
+    respond(array_map(fn ($r) => [
+        'id' => (int) $r['id'], 'branchId' => $r['branch_id'] !== null ? (int) $r['branch_id'] : null,
+        'title' => $r['title'], 'message' => $r['message'], 'audience' => $r['audience'], 'severity' => $r['severity'],
+        'createdByUserId' => (int) $r['created_by_user_id'], 'createdByName' => $r['created_by_name'],
+        'createdByRole' => $r['created_by_role'], 'isActive' => (bool) $r['is_active'],
+        'expiresAt' => $r['expires_at'], 'createdAt' => (string) $r['created_at'],
+    ], $rows));
+}
+
+if ($route === '/news' && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $b = getJsonBody();
+    $title = trim((string) ($b['title'] ?? '')); $message = trim((string) ($b['message'] ?? ''));
+    if ($title === '' || $message === '') respond(['error' => 'Title and message are required.'], 400);
+    $allowed = $actor['role'] === 'super-admin' ? ['all', 'managers', 'staff', 'customers', 'staff_and_customers'] : ['staff', 'customers', 'staff_and_customers'];
+    $aud = in_array($b['audience'] ?? '', $allowed, true) ? $b['audience'] : ($actor['role'] === 'super-admin' ? 'all' : 'staff_and_customers');
+    $sev = in_array($b['severity'] ?? '', ['info', 'update', 'alert', 'maintenance'], true) ? $b['severity'] : 'info';
+    $branchId = $actor['role'] === 'super-admin' ? (!empty($b['branchId']) ? (int) $b['branchId'] : null) : scopeActorBranchId($actor);
+    $pdo->prepare('INSERT INTO news_announcements (branch_id, title, message, audience, severity, created_by_user_id, created_by_name, created_by_role, is_active, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)')
+        ->execute([$branchId, $title, $message, $aud, $sev, (int) $actor['user_id'], $actor['name'], $actor['role'], !empty($b['expiresAt']) ? $b['expiresAt'] : null]);
+    $tRole = $aud === 'managers' ? 'branch-manager' : ($aud === 'staff' ? 'staff' : ($aud === 'customers' ? 'customer' : 'all'));
+    pushNotifPhp($pdo, $branchId, $tRole, "News: {$title}", $message, 'news');
+    respond(['id' => (int) $pdo->lastInsertId(), 'ok' => true], 201);
+}
+
+if (preg_match('#^/news/(\d+)$#', $route, $m) && $method === 'PATCH') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $id = (int) $m[1];
+    $s = $pdo->prepare('SELECT * FROM news_announcements WHERE id = ? LIMIT 1');
+    $s->execute([$id]);
+    $item = $s->fetch();
+    if (!$item) respond(['error' => 'Announcement not found.'], 404);
+    if ($actor['role'] !== 'super-admin' && ((int) ($item['branch_id'] ?? 0) !== scopeActorBranchId($actor) || $item['created_by_role'] !== 'branch-manager')) {
+        respond(['error' => 'Branch isolation violation.'], 403);
+    }
+    $b = getJsonBody();
+    $fields = []; $params = [];
+    if (array_key_exists('isActive', $b)) { $fields[] = 'is_active = ?'; $params[] = $b['isActive'] ? 1 : 0; }
+    if (isset($b['title']) && trim((string) $b['title']) !== '') { $fields[] = 'title = ?'; $params[] = trim((string) $b['title']); }
+    if (isset($b['message']) && trim((string) $b['message']) !== '') { $fields[] = 'message = ?'; $params[] = trim((string) $b['message']); }
+    if (!empty($fields)) {
+        $params[] = $id;
+        $pdo->prepare('UPDATE news_announcements SET ' . implode(', ', $fields) . ' WHERE id = ?')->execute($params);
+    }
+    $s->execute([$id]);
+    $r = $s->fetch();
+    respond([
+        'id' => (int) $r['id'], 'branchId' => $r['branch_id'] !== null ? (int) $r['branch_id'] : null,
+        'title' => $r['title'], 'message' => $r['message'], 'audience' => $r['audience'], 'severity' => $r['severity'],
+        'createdByUserId' => (int) $r['created_by_user_id'], 'createdByName' => $r['created_by_name'],
+        'createdByRole' => $r['created_by_role'], 'isActive' => (bool) $r['is_active'],
+        'expiresAt' => $r['expires_at'], 'createdAt' => (string) $r['created_at'],
+    ]);
+}
+
+if (preg_match('#^/news/(\d+)$#', $route, $m) && $method === 'DELETE') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $id = (int) $m[1];
+    $s = $pdo->prepare('SELECT * FROM news_announcements WHERE id = ? LIMIT 1');
+    $s->execute([$id]);
+    $item = $s->fetch();
+    if (!$item) respond(['error' => 'Announcement not found.'], 404);
+    if ($actor['role'] !== 'super-admin' && ((int) ($item['branch_id'] ?? 0) !== scopeActorBranchId($actor) || $item['created_by_role'] !== 'branch-manager')) {
+        respond(['error' => 'Branch isolation violation.'], 403);
+    }
+    $pdo->prepare('DELETE FROM news_announcements WHERE id = ?')->execute([$id]);
+    respond(['ok' => true, 'deletedId' => $id]);
+}
+
+// ---------- PORTAL NOTIFICATIONS ----------
+if ($route === '/notifications' && $method === 'GET') {
+    $actor = requireAuth($pdo);
+    $role = $actor['role']; $uid = (int) $actor['user_id']; $cid = (int) ($actor['customer_id'] ?? 0); $bId = scopeActorBranchId($actor);
+    $rows = $pdo->query('SELECT * FROM portal_notifications ORDER BY id DESC LIMIT 100')->fetchAll();
+    $out = [];
+    foreach ($rows as $r) {
+        $tu = $r['target_user_id'] !== null ? (int) $r['target_user_id'] : null;
+        $tc = $r['target_customer_id'] !== null ? (int) $r['target_customer_id'] : null;
+        $rb = $r['branch_id'] !== null ? (int) $r['branch_id'] : null;
+        if ($tu !== null && $tu !== $uid) continue;
+        if ($tc !== null && $tc !== $cid) continue;
+        if ($role !== 'super-admin' && $rb !== null && $rb !== $bId) continue;
+        $tr = $r['target_role'];
+        $ok = $role === 'super-admin' || $tr === 'all'
+            || ($role === 'branch-manager' && ($tr === 'branch-manager' || $tu === $uid))
+            || (isStaffRolePhp($role) && ($tr === 'staff' || $tu === $uid))
+            || ($role === 'customer' && ($tr === 'customer' || $tc === $cid));
+        if (!$ok) continue;
+        $out[] = ['id' => (int) $r['id'], 'branchId' => $rb, 'targetUserId' => $tu, 'targetCustomerId' => $tc, 'targetRole' => $tr, 'title' => $r['title'], 'body' => $r['body'], 'category' => $r['category'], 'linkView' => $r['link_view'], 'readByUserIds' => json_decode((string) ($r['read_by_json'] ?? '[]'), true) ?: [], 'createdAt' => (string) $r['created_at']];
+    }
+    respond($out);
+}
+
+if (preg_match('#^/notifications/(\d+)/read$#', $route, $m) && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    $id = (int) $m[1];
+    $s = $pdo->prepare('SELECT read_by_json FROM portal_notifications WHERE id = ? LIMIT 1'); $s->execute([$id]);
+    $raw = $s->fetchColumn();
+    if ($raw !== false) {
+        $arr = json_decode((string) $raw, true) ?: [];
+        if (!in_array((int) $actor['user_id'], $arr, true)) {
+            $arr[] = (int) $actor['user_id'];
+            $pdo->prepare('UPDATE portal_notifications SET read_by_json = ? WHERE id = ?')->execute([json_encode($arr), $id]);
+        }
+    }
+    respond(['ok' => true]);
+}
+
+if ($route === '/notifications/read-all' && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    $uid = (int) $actor['user_id'];
+    $rows = $pdo->query('SELECT id, read_by_json FROM portal_notifications ORDER BY id DESC LIMIT 120')->fetchAll();
+    foreach ($rows as $r) {
+        $arr = json_decode((string) ($r['read_by_json'] ?? '[]'), true) ?: [];
+        if (!in_array($uid, $arr, true)) {
+            $arr[] = $uid;
+            $pdo->prepare('UPDATE portal_notifications SET read_by_json = ? WHERE id = ?')->execute([json_encode($arr), (int) $r['id']]);
+        }
+    }
+    respond(['ok' => true]);
+}
+
+// ---------- LEGACY PARITY ROUTES ----------
+if ($route === '/radius-nas' && $method === 'GET') {
+    $actor = requireAuth($pdo);
+    $bId = scopeActorBranchId($actor);
+    $rows = ($actor['role'] === 'super-admin' || $bId === null)
+        ? $pdo->query('SELECT id, branch_id, name, vendor, model, nas_ip, auth_port, acct_port, coa_port, rate_limit_mode, radius_secret_preview, secret_configured, auto_auth_enabled, auto_recharge_enabled, disconnect_on_suspend, is_active, last_auth_sync_at, last_coa_at, created_at FROM radius_nas_devices ORDER BY id DESC')->fetchAll()
+        : (function () use ($pdo, $bId) { $s = $pdo->prepare('SELECT id, branch_id, name, vendor, model, nas_ip, auth_port, acct_port, coa_port, rate_limit_mode, radius_secret_preview, secret_configured, auto_auth_enabled, auto_recharge_enabled, disconnect_on_suspend, is_active, last_auth_sync_at, last_coa_at, created_at FROM radius_nas_devices WHERE branch_id = ? ORDER BY id DESC'); $s->execute([$bId]); return $s->fetchAll(); })();
+    respond($rows);
+}
+
+// ---------- WHATSAPP WEB QR PAIRING & DISPATCH (PER-BRANCH ISOLATED) ----------
+function readWaSecretsPhp(): array {
+    $file = dirname(__DIR__) . '/storage/whatsapp-secrets.json';
+    if (!is_file($file)) return [];
+    $data = json_decode((string) file_get_contents($file), true);
+    return is_array($data) ? $data : [];
+}
+
+function writeWaSecretsPhp(array $secrets): void {
+    $dir = dirname(__DIR__) . '/storage';
+    if (!is_dir($dir)) mkdir($dir, 0750, true);
+    file_put_contents($dir . '/whatsapp-secrets.json', json_encode($secrets, JSON_PRETTY_PRINT));
+}
+
+function isSafeBridgeUrlPhp(string $url): bool {
+    if ($url === '') return true;
+    $parts = parse_url($url);
+    if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) return false;
+    $scheme = strtolower((string) $parts['scheme']);
+    $host = strtolower((string) $parts['host']);
+    return $scheme === 'https' || ($scheme === 'http' && ($host === 'localhost' || $host === '127.0.0.1'));
+}
+
+function buildWaSessionPayloadPhp(array $row, ?string $liveQrDataUrl = null): array {
+    $wa = json_decode((string) ($row['whatsapp_json'] ?? '{}'), true);
+    if (!is_array($wa)) $wa = [];
+    $secrets = readWaSecretsPhp();
+    $branchId = (int) $row['id'];
+    $hasSecret = !empty($secrets[(string) $branchId]);
+    $bridgeUrl = trim((string) ($wa['bridgeUrl'] ?? ''));
+    $bridgeConfigured = $bridgeUrl !== '';
+    $sessionName = (string) ($wa['sessionName'] ?? ('ngt-' . strtolower((string) $row['code'])));
+    $connected = !empty($wa['connected']);
+    $qrStatus = $connected
+        ? 'connected'
+        : (string) ($wa['qrStatus'] ?? ($bridgeConfigured ? 'qr_ready' : (!empty($wa['pairingToken']) ? 'awaiting_bridge' : 'disconnected')));
+    return [
+        'branchId' => $branchId,
+        'branchName' => (string) $row['name'],
+        'branchCode' => (string) $row['code'],
+        'branchPrefix' => (string) $row['prefix'],
+        'linkMode' => (string) ($wa['linkMode'] ?? 'web_qr'),
+        'qrStatus' => $qrStatus,
+        'connected' => $connected,
+        'displayPhone' => (string) ($wa['displayPhone'] ?? $row['phone']),
+        'linkedAccountName' => (string) ($wa['linkedAccountName'] ?? $row['name']),
+        'linkedPhone' => (string) ($wa['linkedPhone'] ?? ''),
+        'sessionName' => $sessionName,
+        'bridgeUrl' => $bridgeUrl,
+        'bridgeConfigured' => $hasSecret || $bridgeConfigured,
+        'bridgeApiKeyPreview' => $hasSecret ? (string) ($wa['bridgeApiKeyPreview'] ?? '••••••') : '',
+        'qrDataUrl' => $liveQrDataUrl,
+        'lastQrGeneratedAt' => $wa['lastQrGeneratedAt'] ?? null,
+        'lastConnectedAt' => $wa['lastConnectedAt'] ?? null,
+        'lastStatusNote' => (string) ($wa['lastStatusNote'] ?? ''),
+        'modeNote' => $bridgeConfigured
+            ? "Connected to bridge worker ({$bridgeUrl}) for isolated session \"{$sessionName}\"."
+            : 'Shared hosting PHP cannot run headless WhatsApp Web directly. Attach a self-hosted WAHA / Baileys / Evolution API bridge URL to generate live scannable QR codes.',
+    ];
+}
+
+if (preg_match('#^/whatsapp/session/(\d+)$#', $route, $m) && $method === 'GET') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $id = (int) $m[1];
+    if ($actor['role'] !== 'super-admin' && scopeActorBranchId($actor) !== $id) respond(['error' => 'Branch isolation violation.'], 403);
+    $s = $pdo->prepare('SELECT * FROM branches WHERE id = ? LIMIT 1');
+    $s->execute([$id]);
+    $row = $s->fetch();
+    if (!$row) respond(['error' => 'Branch not found.'], 404);
+    respond(buildWaSessionPayloadPhp($row));
+}
+
+if (preg_match('#^/whatsapp/session/(\d+)/config$#', $route, $m) && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $id = (int) $m[1];
+    if ($actor['role'] !== 'super-admin' && scopeActorBranchId($actor) !== $id) respond(['error' => 'Branch isolation violation.'], 403);
+    $s = $pdo->prepare('SELECT * FROM branches WHERE id = ? LIMIT 1');
+    $s->execute([$id]);
+    $row = $s->fetch();
+    if (!$row) respond(['error' => 'Branch not found.'], 404);
+    $b = getJsonBody();
+    $cleanUrl = rtrim(trim((string) ($b['bridgeUrl'] ?? '')), '/');
+    if (!isSafeBridgeUrlPhp($cleanUrl)) {
+        respond(['error' => 'Bridge URL must use https:// (or http://localhost for local workers).'], 400);
+    }
+    $wa = json_decode((string) ($row['whatsapp_json'] ?? '{}'), true);
+    if (!is_array($wa)) $wa = [];
+    $wa['linkMode'] = ($b['linkMode'] ?? '') === 'cloud_api' ? 'cloud_api' : 'web_qr';
+    if (isset($b['linkedAccountName'])) $wa['linkedAccountName'] = substr(trim((string) $b['linkedAccountName']), 0, 120);
+    if (isset($b['displayPhone'])) $wa['displayPhone'] = substr(trim((string) $b['displayPhone']), 0, 40);
+    if (!empty($b['sessionName'])) {
+        $wa['sessionName'] = substr((string) preg_replace('/[^a-z0-9_-]/', '-', strtolower(trim((string) $b['sessionName']))), 0, 48);
+    }
+    $wa['bridgeUrl'] = $cleanUrl;
+    $rawKey = trim((string) ($b['bridgeApiKey'] ?? ''));
+    if ($rawKey !== '') {
+        $secrets = readWaSecretsPhp();
+        $secrets[(string) $id] = $rawKey;
+        writeWaSecretsPhp($secrets);
+        $wa['bridgeApiKeyPreview'] = strlen($rawKey) > 6 ? substr($rawKey, 0, 3) . '••••' . substr($rawKey, -3) : '••••••';
+        $wa['bridgeConfigured'] = true;
+    }
+    $pdo->prepare('UPDATE branches SET whatsapp_json = ? WHERE id = ?')->execute([json_encode($wa), $id]);
+    $s->execute([$id]);
+    respond(buildWaSessionPayloadPhp($s->fetch()));
+}
+
+if (preg_match('#^/whatsapp/session/(\d+)/generate-qr$#', $route, $m) && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $id = (int) $m[1];
+    if ($actor['role'] !== 'super-admin' && scopeActorBranchId($actor) !== $id) respond(['error' => 'Branch isolation violation.'], 403);
+    $s = $pdo->prepare('SELECT * FROM branches WHERE id = ? LIMIT 1');
+    $s->execute([$id]);
+    $row = $s->fetch();
+    if (!$row) respond(['error' => 'Branch not found.'], 404);
+    $wa = json_decode((string) ($row['whatsapp_json'] ?? '{}'), true);
+    if (!is_array($wa)) $wa = [];
+    $sessionName = (string) ($wa['sessionName'] ?? ('ngt-' . strtolower((string) $row['code'])));
+    $wa['sessionName'] = $sessionName;
+    $wa['lastQrGeneratedAt'] = gmdate('c');
+    $bridgeUrl = trim((string) ($wa['bridgeUrl'] ?? ''));
+    $liveQrDataUrl = null;
+    if ($bridgeUrl !== '' && isSafeBridgeUrlPhp($bridgeUrl) && function_exists('curl_init')) {
+        $secrets = readWaSecretsPhp();
+        $apiKey = (string) ($secrets[(string) $id] ?? '');
+        $ch = curl_init($bridgeUrl . '/api/sessions/' . rawurlencode($sessionName) . '/qr');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 12,
+            CURLOPT_HTTPHEADER => $apiKey !== '' ? ["Authorization: Bearer {$apiKey}", "X-Api-Key: {$apiKey}"] : [],
+        ]);
+        $respBody = curl_exec($ch);
+        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($httpCode >= 200 && $httpCode < 300 && is_string($respBody)) {
+            $json = json_decode($respBody, true);
+            if (!empty($json['connected'])) {
+                $wa['connected'] = true;
+                $wa['qrStatus'] = 'connected';
+                $wa['linkedPhone'] = (string) ($json['phone'] ?? ($wa['displayPhone'] ?? ''));
+                $wa['lastConnectedAt'] = gmdate('c');
+            } elseif (!empty($json['qrDataUrl']) && str_starts_with((string) $json['qrDataUrl'], 'data:image/')) {
+                $liveQrDataUrl = (string) $json['qrDataUrl'];
+                $wa['qrStatus'] = 'qr_ready';
+            }
+            $wa['lastStatusNote'] = 'Live QR fetched from configured WhatsApp Web bridge.';
+        } else {
+            $wa['qrStatus'] = 'error';
+            $wa['lastStatusNote'] = "Bridge returned HTTP {$httpCode}.";
+        }
+    } else {
+        $wa['pairingToken'] = bin2hex(random_bytes(16));
+        $wa['qrStatus'] = 'awaiting_bridge';
+        $wa['lastStatusNote'] = 'Attach a self-hosted WAHA / Baileys / Evolution API bridge URL to link a real live WhatsApp Business device.';
+    }
+    $pdo->prepare('UPDATE branches SET whatsapp_json = ? WHERE id = ?')->execute([json_encode($wa), $id]);
+    $s->execute([$id]);
+    respond(buildWaSessionPayloadPhp($s->fetch(), $liveQrDataUrl));
+}
+
+if (preg_match('#^/whatsapp/session/(\d+)/disconnect$#', $route, $m) && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $id = (int) $m[1];
+    if ($actor['role'] !== 'super-admin' && scopeActorBranchId($actor) !== $id) respond(['error' => 'Branch isolation violation.'], 403);
+    $s = $pdo->prepare('SELECT * FROM branches WHERE id = ? LIMIT 1');
+    $s->execute([$id]);
+    $row = $s->fetch();
+    if (!$row) respond(['error' => 'Branch not found.'], 404);
+    $wa = json_decode((string) ($row['whatsapp_json'] ?? '{}'), true);
+    if (!is_array($wa)) $wa = [];
+    $wa['connected'] = false;
+    $wa['qrStatus'] = 'disconnected';
+    $wa['pairingToken'] = '';
+    $wa['linkedPhone'] = '';
+    $wa['lastStatusNote'] = 'Disconnected by portal operator.';
+    $pdo->prepare('UPDATE branches SET whatsapp_json = ? WHERE id = ?')->execute([json_encode($wa), $id]);
+    $s->execute([$id]);
+    respond(buildWaSessionPayloadPhp($s->fetch()));
+}
+
+if ($route === '/whatsapp/send' && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $b = getJsonBody();
+    $phone = trim((string) ($b['phoneNumber'] ?? ''));
+    $content = trim((string) ($b['content'] ?? ''));
+    if ($phone === '' || $content === '') respond(['error' => 'Phone number and message content are required.'], 400);
+    $targetBranchId = $actor['role'] === 'super-admin' ? ((int) ($b['branchId'] ?? 1)) : (int) scopeActorBranchId($actor);
+    $s = $pdo->prepare('SELECT * FROM branches WHERE id = ? LIMIT 1');
+    $s->execute([$targetBranchId]);
+    $branchRow = $s->fetch();
+    $deliveryStatus = 'queued';
+    $metaId = 'wa.queued.' . time();
+    if ($branchRow) {
+        $wa = json_decode((string) ($branchRow['whatsapp_json'] ?? '{}'), true);
+        $bridgeUrl = is_array($wa) ? trim((string) ($wa['bridgeUrl'] ?? '')) : '';
+        if ($bridgeUrl !== '' && isSafeBridgeUrlPhp($bridgeUrl) && function_exists('curl_init')) {
+            $secrets = readWaSecretsPhp();
+            $apiKey = (string) ($secrets[(string) $targetBranchId] ?? '');
+            $sessionName = (string) ($wa['sessionName'] ?? ('ngt-' . strtolower((string) $branchRow['code'])));
+            $ch = curl_init($bridgeUrl . '/api/sessions/' . rawurlencode($sessionName) . '/send');
+            $headers = ['Content-Type: application/json'];
+            if ($apiKey !== '') {
+                $headers[] = "Authorization: Bearer {$apiKey}";
+                $headers[] = "X-Api-Key: {$apiKey}";
+            }
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 12,
+                CURLOPT_HTTPHEADER => $headers,
+                CURLOPT_POSTFIELDS => json_encode(['to' => $phone, 'message' => $content]),
+            ]);
+            curl_exec($ch);
+            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($httpCode >= 200 && $httpCode < 300) {
+                $deliveryStatus = 'sent';
+                $metaId = 'wa.bridge.' . time();
+            } else {
+                $deliveryStatus = 'failed';
+            }
+        }
+    }
+    $pdo->prepare('INSERT INTO whatsapp_logs (branch_id, customer_id, direction, phone_number, message_type, content, meta_message_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$targetBranchId, !empty($b['customerId']) ? (int) $b['customerId'] : null, 'outbound', $phone, (string) ($b['messageType'] ?? 'chat'), $content, $metaId, $deliveryStatus]);
+    respond(['id' => (int) $pdo->lastInsertId(), 'branchId' => $targetBranchId, 'status' => $deliveryStatus, 'metaMessageId' => $metaId], 201);
 }
 
 respond(['error' => 'Endpoint not yet mapped in PHP API bridge.', 'route' => $route], 404);

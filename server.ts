@@ -1,24 +1,33 @@
 import crypto from 'crypto';
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
+import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
 import {
   ALL_BRANCH_MODULE_KEYS,
   calculateInvoiceTotals,
+  calculateProratedPackageChange,
   checkCoverageMatch,
   computeBranchPrefix,
   computeRadiusExtensionDate,
+  filterNewsForUser,
+  filterNotificationsForUser,
   generateCustomerCode,
   generateInvoiceNumber,
+  generateRandomPrefixedUserId,
   getDefaultPortsForVendor,
   hasPermission,
   isBranchModuleEnabled,
   isSafeRasterImageDataUrl,
+  isStaffRole,
   resolveBranchActiveNas,
   sanitizeBranchModules,
   scopeByBranch,
+  validateAndFormatPrefixedUserId,
+  validateGpsCoordinates,
   validateNasConfig,
   validatePortalAccess,
 } from './src/shared/ispRules.ts';
@@ -64,6 +73,7 @@ import {
 } from './server/hostingerExport.ts';
 import type {
   AppDatabase,
+  Branch,
   BranchModuleKey,
   ComplaintPriority,
   ComplaintStatus,
@@ -78,11 +88,19 @@ import type {
   NasVendor,
   NcrJobStatus,
   NcrRequest,
+  NewsAnnouncement,
+  NewsAudience,
+  NewsSeverity,
+  NotificationTargetRole,
+  PackageChangeRequest,
   PaymentMethod,
+  PaymentRecord,
   PortalEntryType,
+  PortalNotification,
   PortalType,
   RadiusNasDevice,
   UserRole,
+  WalletProvider,
 } from './src/shared/types.ts';
 import { runAiManagementCopilot } from './server/aiCopilot.ts';
 import {
@@ -124,6 +142,54 @@ function hashRadiusSecret(secret: string): { hash: string; preview: string } {
   const hash = crypto.createHash('sha256').update(trimmed).digest('hex');
   const preview = `••••${trimmed.slice(-4)}`;
   return { hash, preview };
+}
+
+function pushNotification(
+  db: AppDatabase,
+  input: {
+    branchId: number | null;
+    targetUserId?: number | null;
+    targetCustomerId?: number | null;
+    targetRole: NotificationTargetRole;
+    title: string;
+    body: string;
+    category: PortalNotification['category'];
+    linkView?: string;
+  }
+): PortalNotification {
+  if (!Array.isArray(db.portalNotifications)) db.portalNotifications = [];
+  const notif: PortalNotification = {
+    id: nextId(db.portalNotifications),
+    branchId: input.branchId,
+    targetUserId: input.targetUserId ?? null,
+    targetCustomerId: input.targetCustomerId ?? null,
+    targetRole: input.targetRole,
+    title: input.title.trim().slice(0, 120),
+    body: input.body.trim().slice(0, 320),
+    category: input.category,
+    linkView: input.linkView,
+    readByUserIds: [],
+    createdAt: new Date().toISOString(),
+  };
+  db.portalNotifications.unshift(notif);
+  if (db.portalNotifications.length > 250) {
+    db.portalNotifications = db.portalNotifications.slice(0, 250);
+  }
+  return notif;
+}
+
+function recordPaymentEntry(
+  db: AppDatabase,
+  input: Omit<PaymentRecord, 'id' | 'createdAt'>
+): PaymentRecord {
+  if (!Array.isArray(db.paymentRecords)) db.paymentRecords = [];
+  const rec: PaymentRecord = {
+    ...input,
+    id: nextId(db.paymentRecords),
+    createdAt: new Date().toISOString(),
+  };
+  db.paymentRecords.unshift(rec);
+  return rec;
 }
 
 interface AuthContext {
@@ -215,6 +281,29 @@ async function startServer() {
     res.json({ ok: true, service: 'nexgen-isp-platform', timestamp: new Date().toISOString() });
   });
 
+  const sanitizePublicBranch = (b: Branch) => ({
+    ...b,
+    whatsapp: {
+      phoneNumberId: b.whatsapp?.phoneNumberId || '',
+      displayPhone: b.whatsapp?.displayPhone || b.phone,
+      wabaId: '',
+      coexistenceEnabled: Boolean(b.whatsapp?.coexistenceEnabled),
+      connected: Boolean(b.whatsapp?.connected),
+      linkMode: b.whatsapp?.linkMode || 'web_qr',
+      qrStatus: b.whatsapp?.connected ? 'connected' : 'disconnected',
+      linkedAccountName: b.whatsapp?.linkedAccountName || b.name,
+    },
+    smtp: {
+      ...b.smtp,
+      username: '',
+    },
+    paymentGateway: {
+      ...b.paymentGateway,
+      jazzcashMerchantId: '',
+      easypaisaStoreId: '',
+    },
+  });
+
   // Public Website & Portal Directory Metadata (strictly non-sensitive public data)
   app.get('/api/public/site-data', (_req, res) => {
     const db = readDb();
@@ -223,7 +312,7 @@ async function startServer() {
     const superAdminClaimed = Boolean(superAdmin?.passwordHash) || hasEnvAdminPasscode;
 
     res.json({
-      publicBranches: db.branches.filter((b) => b.isActive),
+      publicBranches: db.branches.filter((b) => b.isActive).map(sanitizePublicBranch),
       publicPackages: db.packages.filter((p) => p.isActive),
       publicCoverageAreas: db.coverageAreas,
       siteCms: sanitizeSiteCms(db.siteCms),
@@ -1033,7 +1122,7 @@ async function startServer() {
                 .filter((u) => u.approvalStatus === 'pending' && u.branchId === scope.branchId)
                 .map(sanitizeUser),
       branches,
-      publicBranches: db.branches.filter((b) => b.isActive),
+      publicBranches: db.branches.filter((b) => b.isActive).map(sanitizePublicBranch),
       packages:
         scope.role === 'super-admin' || scope.role === 'customer'
           ? db.packages
@@ -1044,10 +1133,11 @@ async function startServer() {
       coverageAreas:
         scope.role === 'super-admin' || scope.role === 'customer'
           ? db.coverageAreas
-          : modAllowed('projects')
-            ? scopeByBranch(db.coverageAreas, scope.role, scope.branchId, filterBranchId)
-            : [],
-      publicCoverageAreas: db.coverageAreas,
+          : db.coverageAreas.filter((a) => a.branchId === scope.branchId),
+      publicCoverageAreas:
+        scope.role === 'super-admin' || scope.role === 'customer'
+          ? db.coverageAreas
+          : db.coverageAreas.filter((a) => a.branchId === scope.branchId),
       customers,
       invoices,
       expenses:
@@ -1133,11 +1223,49 @@ async function startServer() {
                 role: u.role,
                 branchId: u.branchId,
               })),
+      packageChangeRequests:
+        scope.role === 'customer'
+          ? (db.packageChangeRequests ?? []).filter((r) => r.customerId === activeUser.customerId)
+          : scope.role === 'super-admin'
+            ? (db.packageChangeRequests ?? []).filter((r) =>
+                filterBranchId ? r.branchId === filterBranchId : true
+              )
+            : (db.packageChangeRequests ?? []).filter((r) => r.branchId === scope.branchId),
+      paymentRecords:
+        scope.role === 'customer'
+          ? (db.paymentRecords ?? []).filter((p) => p.customerId === activeUser.customerId)
+          : scope.role === 'super-admin'
+            ? (db.paymentRecords ?? []).filter((p) =>
+                filterBranchId ? p.branchId === filterBranchId : true
+              )
+            : (db.paymentRecords ?? []).filter((p) => p.branchId === scope.branchId),
+      newsAnnouncements: filterNewsForUser(db.newsAnnouncements ?? [], {
+        role: scope.role,
+        branchId: scope.branchId,
+      }),
+      portalNotifications: filterNotificationsForUser(db.portalNotifications ?? [], {
+        id: activeUser.id,
+        role: scope.role,
+        branchId: scope.branchId,
+        customerId: activeUser.customerId ?? null,
+      }).slice(0, 60),
       auditLogs:
         scope.role === 'super-admin'
           ? db.auditLogs.slice(0, 40)
           : scope.role === 'customer'
-            ? []
+            ? (() => {
+                const cust = db.customers.find((c) => c.id === activeUser.customerId);
+                return db.auditLogs
+                  .filter(
+                    (l) =>
+                      (cust &&
+                        (String(l.entityId) === cust.customerCode ||
+                          String(l.entityId) === String(cust.id) ||
+                          l.details.includes(cust.customerCode))) ||
+                      l.actorName === activeUser.name
+                  )
+                  .slice(0, 35);
+              })()
             : db.auditLogs.filter((l) => l.branchId === scope.branchId).slice(0, 25),
       siteCms: sanitizeSiteCms(db.siteCms),
     });
@@ -2063,7 +2191,11 @@ async function startServer() {
     if (typeof invoiceNotes === 'string') branch.invoiceNotes = invoiceNotes.trim();
     if (typeof bankAccountsText === 'string') branch.bankAccountsText = bankAccountsText.trim();
     if (smtp) branch.smtp = { ...branch.smtp, ...smtp };
-    if (whatsapp) branch.whatsapp = { ...branch.whatsapp, ...whatsapp };
+    if (whatsapp) {
+      const { pairingToken: _pt, bridgeUrl: _bu, bridgeApiKeyPreview: _bk, bridgeConfigured: _bc, ...safeWa } =
+        whatsapp as Record<string, unknown>;
+      branch.whatsapp = { ...branch.whatsapp, ...safeWa };
+    }
     if (paymentGateway) branch.paymentGateway = { ...branch.paymentGateway, ...paymentGateway };
     if (socialLinks) branch.socialLinks = { ...branch.socialLinks, ...socialLinks };
     if (typeof isActive === 'boolean' && scope.role === 'super-admin') {
@@ -2168,6 +2300,12 @@ async function startServer() {
       packageId,
       connectionType,
       billingDay,
+      customerCode: rawCustomCode,
+      radiusUsername: rawCustomRadius,
+      portalPassword,
+      gpsLat,
+      gpsLng,
+      gpsAccuracyMeters,
     } = req.body ?? {};
     if (!name || !email || !phone || !address || !packageId) {
       return res.status(400).json({ error: 'Name, email, phone, address, and package are required.' });
@@ -2179,16 +2317,43 @@ async function startServer() {
     const branch = db.branches.find((b) => b.id === targetBranchId);
     if (!branch) return res.status(400).json({ error: 'Invalid branch' });
 
+    const gpsCheck = validateGpsCoordinates(gpsLat, gpsLng);
+    if (!gpsCheck.valid) {
+      return res.status(400).json({ error: 'Invalid GPS coordinates.' });
+    }
+
     const existingCodes = db.customers
       .filter((c) => c.branchId === branch.id)
       .map((c) => c.customerCode);
-    const customerCode = generateCustomerCode(branch.prefix, existingCodes);
+
+    let customerCode = generateCustomerCode(branch.prefix, existingCodes);
+    if (typeof rawCustomCode === 'string' && rawCustomCode.trim()) {
+      const checked = validateAndFormatPrefixedUserId(branch.prefix, rawCustomCode);
+      if (!checked.valid) {
+        return res.status(400).json({ error: checked.error });
+      }
+      if (db.customers.some((c) => c.customerCode.toLowerCase() === checked.value.toLowerCase())) {
+        return res.status(409).json({ error: `User ID "${checked.value}" already exists.` });
+      }
+      customerCode = checked.value;
+    }
+
     const id = nextId(db.customers);
     const slug = String(name)
       .toLowerCase()
       .replace(/[^a-z0-9]/g, '')
       .slice(0, 10);
 
+    const isStaffCreated = isStaffRole(scope.role);
+    const radiusUsername =
+      typeof rawCustomRadius === 'string' && rawCustomRadius.trim()
+        ? (() => {
+            const c = validateAndFormatPrefixedUserId(branch.prefix, rawCustomRadius);
+            return c.valid ? c.value : `${branch.code.toLowerCase()}_${slug}_${id}`;
+          })()
+        : `${branch.code.toLowerCase()}_${slug}_${id}`;
+
+    const nowIso = new Date().toISOString();
     const customer = {
       id,
       branchId: branch.id,
@@ -2201,35 +2366,85 @@ async function startServer() {
       areaId: areaId ? Number(areaId) : null,
       packageId: Number(packageId),
       connectionType: (connectionType || 'PPPoE') as ConnectionType,
-      radiusUsername: `${branch.code.toLowerCase()}_${slug}_${id}`,
-      status: scope.role === 'sales-staff' ? ('pending' as const) : ('active' as const),
-      connectionPhase: (scope.role === 'sales-staff' ? 'requested' : 'active') as ConnectionPhase,
+      radiusUsername,
+      status: isStaffCreated ? ('pending' as const) : ('active' as const),
+      connectionPhase: (isStaffCreated ? 'requested' : 'active') as ConnectionPhase,
       billingDay: Math.min(28, Math.max(1, Number(billingDay) || 1)),
       radiusExpiry: computeRadiusExtensionDate(undefined, 30),
-      kycVerified: scope.role !== 'sales-staff',
+      kycVerified: !isStaffCreated,
       profileCompleted: true,
-      createdAt: new Date().toISOString(),
+      gpsLat: gpsCheck.lat,
+      gpsLng: gpsCheck.lng,
+      gpsAccuracyMeters:
+        gpsCheck.lat !== null && Number.isFinite(Number(gpsAccuracyMeters))
+          ? Math.round(Number(gpsAccuracyMeters))
+          : null,
+      gpsCapturedAt: gpsCheck.lat !== null ? nowIso : null,
+      createdByUserId: actor.userId,
+      createdByRole: scope.role,
+      approvedByUserId: isStaffCreated ? null : actor.userId,
+      approvedAt: isStaffCreated ? null : nowIso,
+      approvalState: (isStaffCreated ? 'pending_approval' : 'approved') as
+        | 'pending_approval'
+        | 'approved',
+      createdAt: nowIso,
     };
 
     const authNasList = resolveBranchActiveNas(db.radiusNasDevices ?? [], branch.id, 'auth');
     const primaryNas = authNasList[0];
     if (primaryNas) {
-      primaryNas.lastAuthSyncAt = new Date().toISOString();
+      primaryNas.lastAuthSyncAt = nowIso;
     }
 
     db.customers.unshift(customer);
+
+    // Optional customer portal user provisioning using same email
+    if (typeof portalPassword === 'string' && portalPassword.trim()) {
+      if (portalPassword.trim().length < 8) {
+        return res.status(400).json({ error: 'Customer portal password must be at least 8 characters.' });
+      }
+      const normEmail = customer.email.toLowerCase();
+      if (!db.users.some((u) => u.email.toLowerCase() === normEmail)) {
+        db.users.push({
+          id: nextId(db.users),
+          branchId: branch.id,
+          role: 'customer',
+          name: customer.name,
+          email: customer.email,
+          phone: customer.phone,
+          passwordHash: hashPassword(portalPassword.trim()),
+          passwordConfigured: true,
+          isActive: !isStaffCreated,
+          approvalStatus: isStaffCreated ? 'pending' : 'approved',
+          customerId: customer.id,
+          createdAt: nowIso,
+        });
+      }
+    }
+
     db.radiusSessions.unshift({
       id: nextId(db.radiusSessions),
       customerId: customer.id,
       branchId: branch.id,
       username: customer.radiusUsername,
-      sessionStart: new Date().toISOString(),
+      sessionStart: nowIso,
       sessionEnd: null,
       bytesInGb: 0.4,
       bytesOutGb: 0.1,
       nasIp: primaryNas?.nasIp ?? `10.${branch.id * 10}.0.1`,
       status: customer.status === 'active' ? 'active' : 'closed',
     });
+
+    if (isStaffCreated) {
+      pushNotification(db, {
+        branchId: branch.id,
+        targetRole: 'branch-manager',
+        title: `Staff Onboarding Pending Approval`,
+        body: `${actor.name} added ${customer.name} (${customer.customerCode})${gpsCheck.lat !== null ? ` · GPS ${gpsCheck.lat}, ${gpsCheck.lng}` : ''}. Approve to activate.`,
+        category: 'customer',
+        linkView: 'customers',
+      });
+    }
 
     appendAudit(db, {
       branchId: branch.id,
@@ -2238,7 +2453,7 @@ async function startServer() {
       action: 'CREATE_CUSTOMER',
       entityType: 'customer',
       entityId: customer.customerCode,
-      details: `Provisioned ${customer.name} (${customer.connectionType})${primaryNas ? `; synced auth to ${primaryNas.vendor.toUpperCase()} NAS ${primaryNas.nasIp}` : ''}`,
+      details: `Provisioned ${customer.name} (${customer.connectionType})${isStaffCreated ? ' — awaiting manager approval' : ''}${gpsCheck.lat !== null ? ` · GPS(${gpsCheck.lat},${gpsCheck.lng})` : ''}${primaryNas ? `; synced auth to ${primaryNas.vendor.toUpperCase()} NAS ${primaryNas.nasIp}` : ''}`,
     });
     writeDb(db);
     res.status(201).json(customer);
@@ -2276,7 +2491,55 @@ async function startServer() {
       city,
       province,
       postalCode,
+      customerCode: rawCustomerCode,
+      radiusUsername: rawRadiusUsername,
+      gpsLat,
+      gpsLng,
+      gpsAccuracyMeters,
     } = req.body ?? {};
+
+    if (typeof rawCustomerCode === 'string' && rawCustomerCode.trim()) {
+      if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+        return res.status(403).json({ error: 'Only Super Admin or Branch Manager can edit User ID.' });
+      }
+      const branch = db.branches.find((b) => b.id === customer.branchId);
+      const checked = validateAndFormatPrefixedUserId(branch?.prefix || 'NGT', rawCustomerCode);
+      if (!checked.valid) {
+        return res.status(400).json({ error: checked.error });
+      }
+      const clash = db.customers.some(
+        (c) => c.id !== customer.id && c.customerCode.toLowerCase() === checked.value.toLowerCase()
+      );
+      if (clash) {
+        return res.status(409).json({ error: `User ID "${checked.value}" is already taken.` });
+      }
+      customer.customerCode = checked.value;
+    }
+    if (typeof rawRadiusUsername === 'string' && rawRadiusUsername.trim()) {
+      if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+        return res.status(403).json({ error: 'Only Super Admin or Branch Manager can edit PPPoE username.' });
+      }
+      const branch = db.branches.find((b) => b.id === customer.branchId);
+      const checked = validateAndFormatPrefixedUserId(branch?.prefix || 'NGT', rawRadiusUsername);
+      if (!checked.valid) {
+        return res.status(400).json({ error: checked.error });
+      }
+      customer.radiusUsername = checked.value;
+    }
+    if (gpsLat !== undefined || gpsLng !== undefined) {
+      const gpsCheck = validateGpsCoordinates(gpsLat, gpsLng);
+      if (!gpsCheck.valid) {
+        return res.status(400).json({ error: 'Invalid GPS coordinates.' });
+      }
+      customer.gpsLat = gpsCheck.lat;
+      customer.gpsLng = gpsCheck.lng;
+      if (gpsCheck.lat !== null) {
+        customer.gpsCapturedAt = new Date().toISOString();
+        if (Number.isFinite(Number(gpsAccuracyMeters))) {
+          customer.gpsAccuracyMeters = Math.round(Number(gpsAccuracyMeters));
+        }
+      }
+    }
 
     if (typeof name === 'string' && name.trim()) customer.name = name.trim();
     if (typeof email === 'string' && email.trim()) customer.email = email.trim();
@@ -2444,7 +2707,12 @@ async function startServer() {
     const pkg = db.packages.find((p) => p.id === Number(req.params.id));
     if (!pkg) return res.status(404).json({ error: 'Package not found.' });
     if (scope.role !== 'super-admin' && pkg.branchId !== scope.branchId) {
-      return res.status(403).json({ error: 'Branch isolation violation' });
+      return res.status(403).json({
+        error:
+          pkg.branchId === null
+            ? 'Global HQ packages can only be edited by Super Admin. Use "Clone for Branch" to create your own editable version.'
+            : 'Branch isolation violation',
+      });
     }
     const {
       branchId,
@@ -2501,7 +2769,12 @@ async function startServer() {
     if (idx === -1) return res.status(404).json({ error: 'Package not found.' });
     const pkg = db.packages[idx];
     if (scope.role !== 'super-admin' && pkg.branchId !== scope.branchId) {
-      return res.status(403).json({ error: 'Branch isolation violation' });
+      return res.status(403).json({
+        error:
+          pkg.branchId === null
+            ? 'Global HQ packages can only be deleted by Super Admin.'
+            : 'Branch isolation violation',
+      });
     }
     db.packages.splice(idx, 1);
     writeDb(db);
@@ -2660,6 +2933,35 @@ async function startServer() {
     invoice.paidAt = new Date().toISOString();
     invoice.paymentMethod = method;
     invoice.transactionId = transactionId;
+
+    recordPaymentEntry(db, {
+      branchId: invoice.branchId,
+      customerId: customer.id,
+      invoiceId: invoice.id,
+      invoiceNumber: invoice.invoiceNumber,
+      purpose: 'invoice',
+      amount: invoice.totalAmount,
+      method,
+      transactionRef: transactionId,
+      status: 'completed',
+      notes: `Invoice ${invoice.invoiceNumber} settled via ${method.toUpperCase()}`,
+    });
+    pushNotification(db, {
+      branchId: invoice.branchId,
+      targetCustomerId: customer.id,
+      targetRole: 'customer',
+      title: `Payment Received (${invoice.invoiceNumber})`,
+      body: `PKR ${invoice.totalAmount.toLocaleString('en-US')} received via ${method.toUpperCase()} (Ref: ${transactionId}).`,
+      category: 'payment',
+    });
+    pushNotification(db, {
+      branchId: invoice.branchId,
+      targetRole: 'branch-manager',
+      title: `Invoice Paid: ${customer.customerCode}`,
+      body: `${customer.name} paid PKR ${invoice.totalAmount.toLocaleString('en-US')} (${invoice.invoiceNumber}).`,
+      category: 'payment',
+      linkView: 'invoices',
+    });
 
     // Trigger RADIUS Auto-Recharge across active branch NAS devices
     const newExpiry = computeRadiusExtensionDate(customer.radiusExpiry, pkg.validityDays);
@@ -3057,6 +3359,14 @@ async function startServer() {
       message: complaint.description,
       createdAt: new Date().toISOString(),
     });
+    pushNotification(db, {
+      branchId: customer.branchId,
+      targetRole: 'branch-manager',
+      title: `New Complaint: ${customer.customerCode}`,
+      body: `${customer.name} reported: ${complaint.subject} (${complaint.priority.toUpperCase()})`,
+      category: 'complaint',
+      linkView: 'complaints',
+    });
     writeDb(db);
     res.status(201).json(complaint);
   });
@@ -3078,6 +3388,10 @@ async function startServer() {
     let resolvedBranchId = v.branchId;
     if (resolvedBranchId !== null && !db.branches.some((b) => b.id === resolvedBranchId)) {
       resolvedBranchId = null;
+    }
+    // Always route requests for a branch-specific package to that package's owning branch.
+    if (pkg && pkg.branchId !== null && db.branches.some((b) => b.id === pkg.branchId)) {
+      resolvedBranchId = pkg.branchId;
     }
     if (resolvedBranchId === null) {
       const cityMatch = db.branches.find(
@@ -3127,6 +3441,23 @@ async function startServer() {
       updatedAt: now,
     };
     db.ncrRequests.unshift(record);
+    const gpsCheck = validateGpsCoordinates(
+      (req.body as Record<string, unknown>)?.gpsLat,
+      (req.body as Record<string, unknown>)?.gpsLng
+    );
+    if (gpsCheck.valid && gpsCheck.lat !== null) {
+      record.gpsLat = gpsCheck.lat;
+      record.gpsLng = gpsCheck.lng;
+      record.gpsCapturedAt = now;
+    }
+    pushNotification(db, {
+      branchId: record.branchId,
+      targetRole: 'branch-manager',
+      title: `New Connection Request: ${record.referenceNumber}`,
+      body: `${record.fullName} requested ${record.packageName} in ${record.city}.`,
+      category: 'ncr',
+      linkView: 'ncr',
+    });
     appendAudit(db, {
       branchId: record.branchId,
       actorName: v.fullName,
@@ -3619,8 +3950,237 @@ async function startServer() {
     res.json(project);
   });
 
+  // Per-Branch & HQ WhatsApp Web QR Pairing (Isolated Business Accounts)
+  const waSecretsPath = path.resolve(process.cwd(), 'data', 'whatsapp-secrets.json');
+  const readWaSecrets = (): Record<string, string> => {
+    try {
+      if (!fs.existsSync(waSecretsPath)) return {};
+      const raw = JSON.parse(fs.readFileSync(waSecretsPath, 'utf8'));
+      return raw && typeof raw === 'object' ? (raw as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  };
+  const writeWaSecrets = (secrets: Record<string, string>) => {
+    fs.mkdirSync(path.dirname(waSecretsPath), { recursive: true });
+    fs.writeFileSync(waSecretsPath, JSON.stringify(secrets, null, 2), { mode: 0o600 });
+  };
+  const isSafeBridgeUrl = (raw: string): boolean => {
+    if (!raw) return true;
+    try {
+      const u = new URL(raw);
+      return u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'));
+    } catch {
+      return false;
+    }
+  };
+  const buildWaSessionPayload = async (
+    branch: Branch,
+    qrDataUrl: string | null = null
+  ) => {
+    const wa = branch.whatsapp;
+    const secrets = readWaSecrets();
+    const hasSecret = Boolean(secrets[String(branch.id)]);
+    const bridgeConfigured = Boolean(wa.bridgeUrl && wa.bridgeUrl.trim());
+    let finalQr = qrDataUrl;
+    if (!finalQr && !wa.connected && wa.pairingToken) {
+      const payload = JSON.stringify({
+        platform: 'NexGenTelecom-WhatsAppWeb',
+        branchCode: branch.code,
+        session: wa.sessionName || `ngt-${branch.code.toLowerCase()}`,
+        token: wa.pairingToken,
+      });
+      finalQr = await QRCode.toDataURL(payload, { width: 280, margin: 2 });
+    }
+    const qrStatus = wa.connected
+      ? 'connected'
+      : wa.qrStatus || (bridgeConfigured ? 'qr_ready' : wa.pairingToken ? 'awaiting_bridge' : 'disconnected');
+    return {
+      branchId: branch.id,
+      branchName: branch.name,
+      branchCode: branch.code,
+      branchPrefix: branch.prefix,
+      linkMode: wa.linkMode || 'web_qr',
+      qrStatus,
+      connected: Boolean(wa.connected),
+      displayPhone: wa.displayPhone || branch.phone,
+      linkedAccountName: wa.linkedAccountName || branch.name,
+      linkedPhone: wa.linkedPhone || '',
+      sessionName: wa.sessionName || `ngt-${branch.code.toLowerCase()}`,
+      bridgeUrl: wa.bridgeUrl || '',
+      bridgeConfigured: hasSecret || bridgeConfigured,
+      bridgeApiKeyPreview: hasSecret ? wa.bridgeApiKeyPreview || '••••••' : '',
+      qrDataUrl: finalQr,
+      lastQrGeneratedAt: wa.lastQrGeneratedAt ?? null,
+      lastConnectedAt: wa.lastConnectedAt ?? null,
+      lastStatusNote: wa.lastStatusNote || '',
+      modeNote: bridgeConfigured
+        ? `Connected to bridge worker (${wa.bridgeUrl}) for isolated session "${wa.sessionName || `ngt-${branch.code.toLowerCase()}`}".`
+        : 'Preview pairing QR only: attach a self-hosted WAHA / Baileys / Evolution API bridge URL to link a real live WhatsApp Business device.',
+    };
+  };
+
+  app.get('/api/whatsapp/session/:branchId', async (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'communications.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const targetId = Number(req.params.branchId);
+    const branch = db.branches.find((b) => b.id === targetId);
+    if (!branch) return res.status(404).json({ error: 'Branch not found.' });
+    if (scope.role !== 'super-admin' && scope.branchId !== branch.id) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    try {
+      res.json(await buildWaSessionPayload(branch));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'QR error.' });
+    }
+  });
+
+  app.post('/api/whatsapp/session/:branchId/config', async (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'communications.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const branch = db.branches.find((b) => b.id === Number(req.params.branchId));
+    if (!branch) return res.status(404).json({ error: 'Branch not found.' });
+    if (scope.role !== 'super-admin' && scope.branchId !== branch.id) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    const { linkMode, linkedAccountName, displayPhone, sessionName, bridgeUrl, bridgeApiKey } =
+      req.body ?? {};
+    const cleanBridgeUrl = typeof bridgeUrl === 'string' ? bridgeUrl.trim().replace(/\/+$/, '') : '';
+    if (!isSafeBridgeUrl(cleanBridgeUrl)) {
+      return res.status(400).json({
+        error: 'Bridge URL must use https:// (or http://localhost for local workers).',
+      });
+    }
+    branch.whatsapp.linkMode = linkMode === 'cloud_api' ? 'cloud_api' : 'web_qr';
+    if (typeof linkedAccountName === 'string') {
+      branch.whatsapp.linkedAccountName = linkedAccountName.trim().slice(0, 120);
+    }
+    if (typeof displayPhone === 'string') {
+      branch.whatsapp.displayPhone = displayPhone.trim().slice(0, 40);
+    }
+    if (typeof sessionName === 'string' && sessionName.trim()) {
+      branch.whatsapp.sessionName = sessionName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '-')
+        .slice(0, 48);
+    }
+    branch.whatsapp.bridgeUrl = cleanBridgeUrl;
+    if (typeof bridgeApiKey === 'string' && bridgeApiKey.trim()) {
+      const secrets = readWaSecrets();
+      secrets[String(branch.id)] = bridgeApiKey.trim();
+      writeWaSecrets(secrets);
+      const trimmedKey = bridgeApiKey.trim();
+      branch.whatsapp.bridgeApiKeyPreview =
+        trimmedKey.length > 6 ? `${trimmedKey.slice(0, 3)}••••${trimmedKey.slice(-3)}` : '••••••';
+      branch.whatsapp.bridgeConfigured = true;
+    }
+    writeDb(db);
+    res.json(await buildWaSessionPayload(branch));
+  });
+
+  app.post('/api/whatsapp/session/:branchId/generate-qr', async (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'communications.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const branch = db.branches.find((b) => b.id === Number(req.params.branchId));
+    if (!branch) return res.status(404).json({ error: 'Branch not found.' });
+    if (scope.role !== 'super-admin' && scope.branchId !== branch.id) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    const nowIso = new Date().toISOString();
+    const sessionName = branch.whatsapp.sessionName || `ngt-${branch.code.toLowerCase()}`;
+    branch.whatsapp.sessionName = sessionName;
+    branch.whatsapp.lastQrGeneratedAt = nowIso;
+    let liveQrDataUrl: string | null = null;
+
+    if (branch.whatsapp.bridgeUrl && isSafeBridgeUrl(branch.whatsapp.bridgeUrl)) {
+      try {
+        const secrets = readWaSecrets();
+        const apiKey = secrets[String(branch.id)] || '';
+        const qrResp = await fetch(
+          `${branch.whatsapp.bridgeUrl}/api/sessions/${encodeURIComponent(sessionName)}/qr`,
+          {
+            method: 'GET',
+            headers: apiKey ? { Authorization: `Bearer ${apiKey}`, 'X-Api-Key': apiKey } : {},
+          }
+        );
+        if (qrResp.ok) {
+          const qrJson = (await qrResp.json().catch(() => null)) as
+            | { qr?: string; qrDataUrl?: string; connected?: boolean; phone?: string }
+            | null;
+          if (qrJson?.connected) {
+            branch.whatsapp.connected = true;
+            branch.whatsapp.qrStatus = 'connected';
+            branch.whatsapp.linkedPhone = qrJson.phone || branch.whatsapp.displayPhone;
+            branch.whatsapp.lastConnectedAt = nowIso;
+          } else if (qrJson?.qrDataUrl && qrJson.qrDataUrl.startsWith('data:image/')) {
+            liveQrDataUrl = qrJson.qrDataUrl;
+            branch.whatsapp.qrStatus = 'qr_ready';
+          } else if (qrJson?.qr) {
+            liveQrDataUrl = await QRCode.toDataURL(qrJson.qr, { width: 280, margin: 2 });
+            branch.whatsapp.qrStatus = 'qr_ready';
+          }
+          branch.whatsapp.lastStatusNote = 'Live QR fetched from configured WhatsApp Web bridge.';
+        } else {
+          branch.whatsapp.qrStatus = 'error';
+          branch.whatsapp.lastStatusNote = `Bridge returned HTTP ${qrResp.status}. Showing local pairing preview.`;
+        }
+      } catch {
+        branch.whatsapp.qrStatus = 'awaiting_bridge';
+        branch.whatsapp.lastStatusNote = 'Could not reach bridge URL yet — showing local pairing QR preview.';
+      }
+    }
+
+    if (!liveQrDataUrl && !branch.whatsapp.connected) {
+      branch.whatsapp.pairingToken = crypto.randomBytes(16).toString('hex');
+      if (branch.whatsapp.qrStatus !== 'error') {
+        branch.whatsapp.qrStatus = 'awaiting_bridge';
+      }
+    }
+    writeDb(db);
+    res.json(await buildWaSessionPayload(branch, liveQrDataUrl));
+  });
+
+  app.post('/api/whatsapp/session/:branchId/disconnect', async (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'communications.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const branch = db.branches.find((b) => b.id === Number(req.params.branchId));
+    if (!branch) return res.status(404).json({ error: 'Branch not found.' });
+    if (scope.role !== 'super-admin' && scope.branchId !== branch.id) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    branch.whatsapp.connected = false;
+    branch.whatsapp.qrStatus = 'disconnected';
+    branch.whatsapp.pairingToken = '';
+    branch.whatsapp.linkedPhone = '';
+    branch.whatsapp.lastStatusNote = 'Disconnected by portal operator.';
+    writeDb(db);
+    res.json(await buildWaSessionPayload(branch));
+  });
+
   // WhatsApp Send & Incoming Webhook Simulator (per branch own number)
-  app.post('/api/whatsapp/send', (req, res) => {
+  app.post('/api/whatsapp/send', async (req, res) => {
     const actor = requireAuth(req, res);
     if (!actor) return;
     const scope = getEffectiveScope(actor);
@@ -3635,6 +4195,37 @@ async function startServer() {
     if (!requireBranchModule(db, scope, 'communications', res)) return;
     const targetBranchId =
       scope.role === 'super-admin' ? Number(branchId) || db.branches[0].id : scope.branchId!;
+    const branch = db.branches.find((b) => b.id === targetBranchId);
+    let deliveryStatus: 'sent' | 'queued' | 'failed' = 'queued';
+    let metaMessageId = `wa.queued.${Date.now()}`;
+
+    if (branch?.whatsapp.bridgeUrl && isSafeBridgeUrl(branch.whatsapp.bridgeUrl)) {
+      try {
+        const secrets = readWaSecrets();
+        const apiKey = secrets[String(branch.id)] || '';
+        const sessionName = branch.whatsapp.sessionName || `ngt-${branch.code.toLowerCase()}`;
+        const sendResp = await fetch(
+          `${branch.whatsapp.bridgeUrl}/api/sessions/${encodeURIComponent(sessionName)}/send`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(apiKey ? { Authorization: `Bearer ${apiKey}`, 'X-Api-Key': apiKey } : {}),
+            },
+            body: JSON.stringify({ to: String(phoneNumber).trim(), message: String(content).trim() }),
+          }
+        );
+        if (sendResp.ok) {
+          deliveryStatus = 'sent';
+          metaMessageId = `wa.bridge.${Date.now()}`;
+        } else {
+          deliveryStatus = 'failed';
+        }
+      } catch {
+        deliveryStatus = 'queued';
+      }
+    }
+
     const log = {
       id: nextId(db.whatsappLogs),
       branchId: targetBranchId,
@@ -3643,8 +4234,8 @@ async function startServer() {
       phoneNumber: String(phoneNumber).trim(),
       messageType: (messageType || 'chat') as 'invoice' | 'welcome' | 'suspension' | 'complaint_update' | 'chat',
       content: String(content).trim(),
-      metaMessageId: `wamid.${Date.now()}`,
-      status: 'sent' as const,
+      metaMessageId,
+      status: deliveryStatus,
       createdAt: new Date().toISOString(),
     };
     db.whatsappLogs.unshift(log);
@@ -4117,13 +4708,798 @@ async function startServer() {
     res.status(201).json({ ...safeRecord, plainKey: fullKey });
   });
 
+  // Approve / Reject staff-created customer
+  app.post('/api/customers/:id/approve', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Only Super Admin or Branch Manager can approve customers.' });
+    }
+    const db = readDb();
+    const customer = db.customers.find((c) => c.id === Number(req.params.id));
+    if (!customer) return res.status(404).json({ error: 'Customer not found.' });
+    if (scope.role !== 'super-admin' && customer.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    const nowIso = new Date().toISOString();
+    customer.approvalState = 'approved';
+    customer.approvedByUserId = actor.userId;
+    customer.approvedAt = nowIso;
+    customer.kycVerified = true;
+    const nextPhase = String(req.body?.connectionPhase || 'in_process');
+    customer.connectionPhase =
+      nextPhase === 'active' || nextPhase === 'in_process' || nextPhase === 'requested'
+        ? (nextPhase as ConnectionPhase)
+        : 'in_process';
+    customer.status = customer.connectionPhase === 'active' ? 'active' : 'pending';
+
+    const linkedUser = db.users.find((u) => u.customerId === customer.id);
+    if (linkedUser) {
+      linkedUser.approvalStatus = 'approved';
+      linkedUser.isActive = true;
+    }
+    const linkedNcr = (db.ncrRequests ?? []).find((n) => n.customerId === customer.id);
+    if (linkedNcr) {
+      linkedNcr.approvalState = 'approved';
+      linkedNcr.status = customer.connectionPhase === 'active' ? 'completed' : 'in_progress';
+      linkedNcr.updatedAt = nowIso;
+      linkedNcr.updates.unshift({
+        id: `upd-${Date.now()}`,
+        actorName: actor.name,
+        actorRole: scope.role,
+        status: linkedNcr.status,
+        note: 'Manager approved staff-onboarded customer account.',
+        createdAt: nowIso,
+      });
+    }
+    pushNotification(db, {
+      branchId: customer.branchId,
+      targetCustomerId: customer.id,
+      targetRole: 'customer',
+      title: 'Account Approved',
+      body: `Your NexGen account (${customer.customerCode}) has been approved by ${actor.name}.`,
+      category: 'customer',
+    });
+    if (customer.createdByUserId) {
+      pushNotification(db, {
+        branchId: customer.branchId,
+        targetUserId: customer.createdByUserId,
+        targetRole: 'staff',
+        title: `Customer Approved: ${customer.customerCode}`,
+        body: `${actor.name} approved your onboarded customer ${customer.name}.`,
+        category: 'customer',
+        linkView: 'customers',
+      });
+    }
+    appendAudit(db, {
+      branchId: customer.branchId,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'APPROVE_CUSTOMER',
+      entityType: 'customer',
+      entityId: customer.customerCode,
+      details: `Approved customer ${customer.name} (phase=${customer.connectionPhase})`,
+    });
+    writeDb(db);
+    res.json(customer);
+  });
+
+  app.post('/api/customers/:id/reject', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Only Super Admin or Branch Manager can reject customers.' });
+    }
+    const db = readDb();
+    const customer = db.customers.find((c) => c.id === Number(req.params.id));
+    if (!customer) return res.status(404).json({ error: 'Customer not found.' });
+    if (scope.role !== 'super-admin' && customer.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    customer.approvalState = 'rejected';
+    customer.status = 'terminated';
+    const linkedUser = db.users.find((u) => u.customerId === customer.id);
+    if (linkedUser) {
+      linkedUser.approvalStatus = 'rejected';
+      linkedUser.isActive = false;
+    }
+    const linkedNcr = (db.ncrRequests ?? []).find((n) => n.customerId === customer.id);
+    if (linkedNcr) {
+      linkedNcr.approvalState = 'rejected';
+      linkedNcr.status = 'cancelled';
+      linkedNcr.updatedAt = new Date().toISOString();
+    }
+    appendAudit(db, {
+      branchId: customer.branchId,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'REJECT_CUSTOMER',
+      entityType: 'customer',
+      entityId: customer.customerCode,
+      details: `Rejected onboarded customer ${customer.name}${req.body?.reason ? `: ${String(req.body.reason).trim()}` : ''}`,
+    });
+    writeDb(db);
+    res.json(customer);
+  });
+
+  // Manager / Staff Complete NCR Onboarding (with GPS coordinates, custom prefixed User ID, and Customer Portal password)
+  app.post('/api/onboarding/ncr', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role === 'customer') {
+      return res.status(403).json({ error: 'Customers cannot access internal onboarding.' });
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const db = readDb();
+    if (!Array.isArray(db.ncrRequests)) db.ncrRequests = [];
+
+    const validation = validateNcrInput(body, {
+      requireDocuments: false,
+      requireTerms: false,
+    });
+    if (!validation.valid) {
+      return res.status(400).json({ error: validation.errors[0], errors: validation.errors });
+    }
+    const v = validation.data;
+    const portalPassword = String(body.portalPassword ?? '').trim();
+    if (portalPassword.length < 8) {
+      return res.status(400).json({ error: 'Customer portal password must be at least 8 characters.' });
+    }
+
+    const normEmail = v.email.trim().toLowerCase();
+    if (db.users.some((u) => u.email.toLowerCase() === normEmail)) {
+      return res.status(409).json({ error: 'A portal account with this email already exists.' });
+    }
+
+    const targetBranchId =
+      scope.role === 'super-admin'
+        ? Number(body.branchId) || v.branchId || db.branches[0]?.id
+        : scope.branchId!;
+    const branch = db.branches.find((b) => b.id === targetBranchId);
+    if (!branch) return res.status(400).json({ error: 'Invalid branch assignment.' });
+
+    const gpsCheck = validateGpsCoordinates(body.gpsLat, body.gpsLng);
+    if (!gpsCheck.valid) {
+      return res.status(400).json({ error: 'Invalid GPS coordinates provided.' });
+    }
+
+    const existingCodes = db.customers
+      .filter((c) => c.branchId === branch.id)
+      .map((c) => c.customerCode);
+    let customerCode = generateCustomerCode(branch.prefix, existingCodes);
+    const customUserIdInput = String(body.customUserId ?? '').trim();
+    if (customUserIdInput) {
+      const checked = validateAndFormatPrefixedUserId(branch.prefix, customUserIdInput);
+      if (!checked.valid) {
+        return res.status(400).json({ error: checked.error });
+      }
+      if (db.customers.some((c) => c.customerCode.toLowerCase() === checked.value.toLowerCase())) {
+        return res.status(409).json({ error: `User ID "${checked.value}" already exists.` });
+      }
+      customerCode = checked.value;
+    }
+
+    const pkg =
+      (v.packageId ? db.packages.find((p) => p.id === v.packageId) : undefined) ||
+      db.packages.find((p) => p.branchId === branch.id && p.isActive) ||
+      db.packages[0];
+
+    const isStaffCreated = isStaffRole(scope.role);
+    const now = new Date().toISOString();
+    const custId = nextId(db.customers);
+    const userId = nextId(db.users);
+    const ncrId = nextId(db.ncrRequests);
+    const requestedPhase: ConnectionPhase = isStaffCreated
+      ? 'requested'
+      : body.activateNow
+        ? 'active'
+        : 'in_process';
+
+    const customer = {
+      id: custId,
+      branchId: branch.id,
+      customerCode,
+      name: v.fullName,
+      fatherName: v.fatherName,
+      email: v.email.trim(),
+      phone: v.mobile,
+      cnic: v.cnic,
+      city: v.city,
+      province: v.province,
+      postalCode: v.postalCode,
+      address: v.address,
+      areaId: body.areaId ? Number(body.areaId) : null,
+      packageId: pkg?.id ?? 1,
+      connectionType: (String(body.connectionType || 'PPPoE') as ConnectionType),
+      radiusUsername: customerCode,
+      status: (requestedPhase === 'active' ? 'active' : 'pending') as CustomerStatus,
+      connectionPhase: requestedPhase,
+      billingDay: Math.min(28, Math.max(1, Number(body.billingDay) || 1)),
+      radiusExpiry: computeRadiusExtensionDate(undefined, pkg?.validityDays || 30),
+      kycVerified: !isStaffCreated,
+      profileCompleted: Boolean(v.cnic && v.address && v.mobile),
+      cnicFrontDataUrl: v.cnicFrontDataUrl,
+      cnicBackDataUrl: v.cnicBackDataUrl,
+      gpsLat: gpsCheck.lat,
+      gpsLng: gpsCheck.lng,
+      gpsAccuracyMeters:
+        gpsCheck.lat !== null && Number.isFinite(Number(body.gpsAccuracyMeters))
+          ? Math.round(Number(body.gpsAccuracyMeters))
+          : null,
+      gpsCapturedAt: gpsCheck.lat !== null ? now : null,
+      createdByUserId: actor.userId,
+      createdByRole: scope.role,
+      approvedByUserId: isStaffCreated ? null : actor.userId,
+      approvedAt: isStaffCreated ? null : now,
+      approvalState: (isStaffCreated ? 'pending_approval' : 'approved') as
+        | 'pending_approval'
+        | 'approved',
+      createdAt: now,
+    };
+
+    const portalUser = {
+      id: userId,
+      branchId: branch.id,
+      role: 'customer' as const,
+      name: v.fullName,
+      email: v.email.trim(),
+      phone: v.mobile,
+      passwordHash: hashPassword(portalPassword),
+      passwordConfigured: true,
+      isActive: !isStaffCreated,
+      approvalStatus: (isStaffCreated ? 'pending' : 'approved') as 'pending' | 'approved',
+      customerId: custId,
+      createdAt: now,
+    };
+
+    const ncrRecord: NcrRequest = {
+      id: ncrId,
+      referenceNumber: generateNcrReference(db.ncrRequests.map((r) => r.referenceNumber)),
+      branchId: branch.id,
+      fullName: v.fullName,
+      fatherName: v.fatherName,
+      cnic: v.cnic,
+      mobile: v.mobile,
+      email: v.email.trim(),
+      serviceType: v.serviceType,
+      city: v.city,
+      province: v.province,
+      postalCode: v.postalCode,
+      address: v.address,
+      packageId: pkg?.id ?? v.packageId,
+      packageName: pkg?.name ?? v.packageName ?? 'Standard Plan',
+      paymentMethod: v.paymentMethod,
+      cnicFrontDataUrl: v.cnicFrontDataUrl,
+      cnicBackDataUrl: v.cnicBackDataUrl,
+      termsAgreed: true,
+      readTerms: true,
+      status: isStaffCreated ? 'new' : requestedPhase === 'active' ? 'completed' : 'in_progress',
+      assignedToUserId: isStaffCreated ? actor.userId : null,
+      assignedToName: isStaffCreated ? actor.name : '',
+      staffRemarks: String(body.staffRemarks ?? '').trim(),
+      internalNotes: `Onboarded via internal NCR form by ${actor.name} (${scope.role}). Portal login created for ${v.email}.`,
+      gpsLat: gpsCheck.lat,
+      gpsLng: gpsCheck.lng,
+      gpsAccuracyMeters: customer.gpsAccuracyMeters,
+      gpsCapturedAt: customer.gpsCapturedAt,
+      createdByUserId: actor.userId,
+      createdByRole: scope.role,
+      portalUserId: userId,
+      customerId: custId,
+      approvalState: isStaffCreated ? 'pending_approval' : 'approved',
+      updates: [
+        {
+          id: `upd-${Date.now()}`,
+          actorName: actor.name,
+          actorRole: scope.role,
+          status: isStaffCreated ? 'new' : requestedPhase === 'active' ? 'completed' : 'in_progress',
+          note: isStaffCreated
+            ? `Staff submitted NCR onboarding${gpsCheck.lat !== null ? ` with GPS (${gpsCheck.lat}, ${gpsCheck.lng})` : ''}. Awaiting manager approval.`
+            : `Manager registered customer via NCR form with portal login (${v.email}).`,
+          createdAt: now,
+        },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    db.customers.unshift(customer);
+    db.users.push(portalUser);
+    db.ncrRequests.unshift(ncrRecord);
+
+    if (isStaffCreated) {
+      pushNotification(db, {
+        branchId: branch.id,
+        targetRole: 'branch-manager',
+        title: `New Staff NCR Onboarding: ${customer.customerCode}`,
+        body: `${actor.name} submitted ${customer.name}${gpsCheck.lat !== null ? ` · GPS ${gpsCheck.lat}, ${gpsCheck.lng}` : ''}. Approve to activate account.`,
+        category: 'ncr',
+        linkView: 'customers',
+      });
+    } else {
+      pushNotification(db, {
+        branchId: branch.id,
+        targetCustomerId: custId,
+        targetRole: 'customer',
+        title: 'Welcome to NexGen Telecommunication',
+        body: `Your account (${customer.customerCode}) is registered for ${ncrRecord.packageName}.`,
+        category: 'customer',
+      });
+    }
+
+    appendAudit(db, {
+      branchId: branch.id,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: isStaffCreated ? 'STAFF_ONBOARD_NCR' : 'MANAGER_ONBOARD_NCR',
+      entityType: 'customer',
+      entityId: customer.customerCode,
+      details: `NCR ${ncrRecord.referenceNumber} created for ${customer.name} (${v.email})${gpsCheck.lat !== null ? ` · GPS(${gpsCheck.lat},${gpsCheck.lng})` : ''}${isStaffCreated ? ' — pending manager approval' : ''}`,
+    });
+    writeDb(db);
+    res.status(201).json({
+      customer,
+      ncrRequest: ncrRecord,
+      portalUser: sanitizeUser(portalUser),
+    });
+  });
+
+  // Helper endpoint to generate unique random prefixed User ID for a branch
+  app.get('/api/branches/:id/generate-user-id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role === 'customer') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const branchId = scope.role === 'super-admin' ? Number(req.params.id) : scope.branchId!;
+    const branch = db.branches.find((b) => b.id === branchId);
+    if (!branch) return res.status(404).json({ error: 'Branch not found.' });
+    let candidate = generateRandomPrefixedUserId(branch.prefix, 8);
+    let attempts = 0;
+    while (
+      db.customers.some((c) => c.customerCode.toLowerCase() === candidate.toLowerCase()) &&
+      attempts < 10
+    ) {
+      candidate = generateRandomPrefixedUserId(branch.prefix, 9);
+      attempts++;
+    }
+    res.json({ prefix: branch.prefix, userId: candidate });
+  });
+
+  // Customer Package Upgrade / Downgrade with Prorated Wallet/Bank MPIN Request
+  app.post('/api/customer/package-change', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor || actor.role !== 'customer' || !actor.customerId) {
+      return res.status(403).json({ error: 'Only signed-in customers can request package changes.' });
+    }
+    const db = readDb();
+    if (!Array.isArray(db.packageChangeRequests)) db.packageChangeRequests = [];
+    const customer = db.customers.find((c) => c.id === actor.customerId);
+    if (!customer) return res.status(404).json({ error: 'Customer profile not found.' });
+    const branch = db.branches.find((b) => b.id === customer.branchId);
+    const currentPkg = db.packages.find((p) => p.id === customer.packageId);
+    const newPkgId = Number(req.body?.newPackageId);
+    const newPkg = db.packages.find((p) => p.id === newPkgId && p.isActive !== false);
+    if (!currentPkg || !newPkg) {
+      return res.status(400).json({ error: 'Please select a valid active package.' });
+    }
+    if (newPkg.id === currentPkg.id) {
+      return res.status(400).json({ error: 'You are already subscribed to this package.' });
+    }
+    if (newPkg.branchId !== null && newPkg.branchId !== customer.branchId) {
+      return res.status(403).json({ error: 'Selected package is not available in your branch.' });
+    }
+
+    const providerRaw = String(req.body?.paymentProvider || 'easypaisa').toLowerCase();
+    const paymentProvider: WalletProvider =
+      providerRaw === 'jazzcash' || providerRaw === 'bank' ? providerRaw : 'easypaisa';
+    const accountIdentifier = String(req.body?.accountIdentifier || '').trim();
+
+    const breakdown = calculateProratedPackageChange(
+      currentPkg.price,
+      newPkg.price,
+      customer.radiusExpiry,
+      currentPkg.validityDays || 30
+    );
+
+    if (breakdown.proratedCharge > 0 && accountIdentifier.length < 7) {
+      return res.status(400).json({
+        error:
+          paymentProvider === 'bank'
+            ? 'Enter your valid Bank Account / IBAN number to receive the approval prompt.'
+            : 'Enter your 11-digit EasyPaisa / JazzCash mobile number to receive the MPIN/FPIN prompt.',
+      });
+    }
+
+    const pg = branch?.paymentGateway;
+    const isLiveGateway = Boolean(
+      (paymentProvider === 'easypaisa' && pg?.easypaisaEnabled && pg?.easypaisaStoreId) ||
+        (paymentProvider === 'jazzcash' && pg?.jazzcashEnabled && pg?.jazzcashMerchantId) ||
+        (paymentProvider === 'bank' && pg?.bankApiEnabled && pg?.bankIban)
+    );
+
+    const nowIso = new Date().toISOString();
+    const reqId = nextId(db.packageChangeRequests);
+    const refPrefix =
+      paymentProvider === 'easypaisa' ? 'EP-MPIN' : paymentProvider === 'jazzcash' ? 'JC-MPIN' : 'BNK-FPIN';
+    const mpinRequestRef = `${refPrefix}-${branch?.code || 'HQ'}-${Math.floor(100000 + Math.random() * 900000)}`;
+
+    const changeReq: PackageChangeRequest = {
+      id: reqId,
+      branchId: customer.branchId,
+      customerId: customer.id,
+      fromPackageId: currentPkg.id,
+      fromPackageName: currentPkg.name,
+      fromPackagePrice: currentPkg.price,
+      toPackageId: newPkg.id,
+      toPackageName: newPkg.name,
+      toPackagePrice: newPkg.price,
+      changeType: breakdown.changeType,
+      daysRemaining: breakdown.daysRemaining,
+      cycleDays: breakdown.cycleDays,
+      proratedCharge: breakdown.proratedCharge,
+      creditAmount: breakdown.creditAmount,
+      paymentProvider,
+      accountIdentifier: accountIdentifier || 'N/A (credit/downgrade)',
+      gatewayMode: isLiveGateway ? 'live' : 'sandbox_awaiting_gateway',
+      mpinRequestRef,
+      status: breakdown.proratedCharge > 0 ? 'pending_mpin' : 'credit_applied',
+      statusNote:
+        breakdown.proratedCharge > 0
+          ? isLiveGateway
+            ? `Payment request of PKR ${breakdown.proratedCharge.toLocaleString('en-US')} dispatched to ${paymentProvider.toUpperCase()} (${accountIdentifier}). Approve by entering your MPIN/FPIN in your app.`
+            : `Gateway API credentials for ${paymentProvider.toUpperCase()} are not live yet — queued in sandbox verification mode (${mpinRequestRef}). Confirm after authorizing payment.`
+          : `Downgrade/switch applied immediately. Prorated credit of PKR ${breakdown.creditAmount.toLocaleString('en-US')} recorded for ${breakdown.daysRemaining} remaining days.`,
+      requestedAt: nowIso,
+      respondedAt: breakdown.proratedCharge > 0 ? null : nowIso,
+    };
+
+    db.packageChangeRequests.unshift(changeReq);
+
+    if (breakdown.proratedCharge === 0) {
+      customer.packageId = newPkg.id;
+      recordPaymentEntry(db, {
+        branchId: customer.branchId,
+        customerId: customer.id,
+        packageChangeId: changeReq.id,
+        purpose: 'package_downgrade_credit',
+        amount: breakdown.creditAmount,
+        method: paymentProvider,
+        accountIdentifier: accountIdentifier || undefined,
+        transactionRef: mpinRequestRef,
+        status: 'credited',
+        notes: `Switched ${currentPkg.name} → ${newPkg.name} (${breakdown.daysRemaining} days left). Credit: PKR ${breakdown.creditAmount}.`,
+      });
+      pushNotification(db, {
+        branchId: customer.branchId,
+        targetRole: 'branch-manager',
+        title: `Package Switched: ${customer.customerCode}`,
+        body: `${customer.name} switched ${currentPkg.name} → ${newPkg.name} (credit PKR ${breakdown.creditAmount.toLocaleString('en-US')}).`,
+        category: 'package',
+        linkView: 'customers',
+      });
+      pushNotification(db, {
+        branchId: customer.branchId,
+        targetCustomerId: customer.id,
+        targetRole: 'customer',
+        title: `Package Updated to ${newPkg.name}`,
+        body: `Credit of PKR ${breakdown.creditAmount.toLocaleString('en-US')} applied for ${breakdown.daysRemaining} remaining days.`,
+        category: 'package',
+      });
+    } else {
+      recordPaymentEntry(db, {
+        branchId: customer.branchId,
+        customerId: customer.id,
+        packageChangeId: changeReq.id,
+        purpose: 'package_upgrade',
+        amount: breakdown.proratedCharge,
+        method: paymentProvider,
+        accountIdentifier,
+        transactionRef: mpinRequestRef,
+        status: 'pending_mpin',
+        notes: `Awaiting ${paymentProvider.toUpperCase()} MPIN/FPIN approval for ${currentPkg.name} → ${newPkg.name} (${breakdown.daysRemaining} days left).`,
+      });
+      pushNotification(db, {
+        branchId: customer.branchId,
+        targetCustomerId: customer.id,
+        targetRole: 'customer',
+        title: `Approve Payment in ${paymentProvider.toUpperCase()} App`,
+        body: `Enter your MPIN/FPIN in ${paymentProvider.toUpperCase()} for PKR ${breakdown.proratedCharge.toLocaleString('en-US')} (Ref: ${mpinRequestRef}).`,
+        category: 'payment',
+      });
+    }
+
+    appendAudit(db, {
+      branchId: customer.branchId,
+      actorName: actor.name,
+      actorRole: 'customer',
+      action: 'PACKAGE_CHANGE_REQUEST',
+      entityType: 'customer',
+      entityId: customer.customerCode,
+      details: `${currentPkg.name} → ${newPkg.name} (${breakdown.changeType}, ${breakdown.daysRemaining}d left, charge PKR ${breakdown.proratedCharge}, credit PKR ${breakdown.creditAmount}, ${paymentProvider.toUpperCase()} ${mpinRequestRef})`,
+    });
+    writeDb(db);
+    res.status(201).json({ request: changeReq, customer });
+  });
+
+  app.post('/api/customer/package-change/:id/confirm-mpin', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor || actor.role !== 'customer' || !actor.customerId) {
+      return res.status(403).json({ error: 'Only the requesting customer can confirm this payment request.' });
+    }
+    const db = readDb();
+    const changeReq = (db.packageChangeRequests ?? []).find((r) => r.id === Number(req.params.id));
+    if (!changeReq || changeReq.customerId !== actor.customerId) {
+      return res.status(404).json({ error: 'Package change request not found.' });
+    }
+    if (changeReq.status !== 'pending_mpin') {
+      return res.status(400).json({ error: `This request is already ${changeReq.status}.` });
+    }
+    const decision = req.body?.decision === 'rejected' ? 'rejected' : 'approved';
+    const customer = db.customers.find((c) => c.id === changeReq.customerId);
+    if (!customer) return res.status(404).json({ error: 'Customer not found.' });
+
+    const nowIso = new Date().toISOString();
+    changeReq.respondedAt = nowIso;
+    const payRec = (db.paymentRecords ?? []).find((p) => p.packageChangeId === changeReq.id);
+
+    if (decision === 'approved') {
+      changeReq.status = 'approved';
+      changeReq.statusNote = `Customer confirmed MPIN/FPIN authorization via ${changeReq.paymentProvider.toUpperCase()} (${changeReq.mpinRequestRef}). Package upgraded to ${changeReq.toPackageName}.`;
+      customer.packageId = changeReq.toPackageId;
+      if (payRec) {
+        payRec.status = 'completed';
+        payRec.notes = `Confirmed via ${changeReq.paymentProvider.toUpperCase()} app (${changeReq.mpinRequestRef}).`;
+      }
+      const nasList = resolveBranchActiveNas(db.radiusNasDevices ?? [], customer.branchId, 'recharge');
+      for (const nas of nasList) {
+        nas.lastCoaAt = nowIso;
+      }
+      pushNotification(db, {
+        branchId: customer.branchId,
+        targetCustomerId: customer.id,
+        targetRole: 'customer',
+        title: `Package Upgraded to ${changeReq.toPackageName}`,
+        body: `Payment of PKR ${changeReq.proratedCharge.toLocaleString('en-US')} confirmed (${changeReq.mpinRequestRef}).`,
+        category: 'package',
+      });
+      pushNotification(db, {
+        branchId: customer.branchId,
+        targetRole: 'branch-manager',
+        title: `Upgrade Paid: ${customer.customerCode}`,
+        body: `${customer.name} upgraded ${changeReq.fromPackageName} → ${changeReq.toPackageName} (PKR ${changeReq.proratedCharge.toLocaleString('en-US')}).`,
+        category: 'payment',
+        linkView: 'customers',
+      });
+    } else {
+      changeReq.status = 'rejected';
+      changeReq.statusNote = 'Authorization declined or cancelled by customer.';
+      if (payRec) payRec.status = 'failed';
+    }
+
+    appendAudit(db, {
+      branchId: customer.branchId,
+      actorName: actor.name,
+      actorRole: 'customer',
+      action: decision === 'approved' ? 'PACKAGE_UPGRADE_PAID' : 'PACKAGE_UPGRADE_CANCELLED',
+      entityType: 'customer',
+      entityId: customer.customerCode,
+      details: `${changeReq.fromPackageName} → ${changeReq.toPackageName} (${changeReq.mpinRequestRef}: ${decision})`,
+    });
+    writeDb(db);
+    res.json({ request: changeReq, customer });
+  });
+
+  // News & Announcements Bar (Role-targeted downward communication)
+  app.get('/api/news', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    const db = readDb();
+    const list = db.newsAnnouncements ?? [];
+    if (req.query.manage === '1' && (scope.role === 'super-admin' || scope.role === 'branch-manager')) {
+      const managed =
+        scope.role === 'super-admin'
+          ? list
+          : list.filter((n) => n.branchId === scope.branchId || n.branchId === null);
+      return res.json(managed);
+    }
+    res.json(filterNewsForUser(list, { role: scope.role, branchId: scope.branchId }));
+  });
+
+  app.post('/api/news', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Only Super Admin or Branch Managers can post news.' });
+    }
+    const { title, message, audience, severity, branchId, expiresAt } = req.body ?? {};
+    if (!title || !message) {
+      return res.status(400).json({ error: 'Title and message are required.' });
+    }
+    const allowedAudiences: NewsAudience[] =
+      scope.role === 'super-admin'
+        ? ['all', 'managers', 'staff', 'customers', 'staff_and_customers']
+        : ['staff', 'customers', 'staff_and_customers'];
+    const cleanAudience = allowedAudiences.includes(audience)
+      ? (audience as NewsAudience)
+      : scope.role === 'super-admin'
+        ? 'all'
+        : 'staff_and_customers';
+
+    const cleanSeverity: NewsSeverity = ['info', 'update', 'alert', 'maintenance'].includes(severity)
+      ? (severity as NewsSeverity)
+      : 'info';
+
+    const db = readDb();
+    if (!Array.isArray(db.newsAnnouncements)) db.newsAnnouncements = [];
+    const targetBranchId =
+      scope.role === 'super-admin'
+        ? branchId === null || branchId === '' || branchId === undefined
+          ? null
+          : Number(branchId)
+        : scope.branchId!;
+
+    const item: NewsAnnouncement = {
+      id: nextId(db.newsAnnouncements),
+      branchId: targetBranchId,
+      title: String(title).trim().slice(0, 120),
+      message: String(message).trim().slice(0, 500),
+      audience: cleanAudience,
+      severity: cleanSeverity,
+      createdByUserId: actor.userId,
+      createdByName: actor.name,
+      createdByRole: scope.role,
+      isActive: true,
+      expiresAt: expiresAt ? String(expiresAt) : null,
+      createdAt: new Date().toISOString(),
+    };
+    db.newsAnnouncements.unshift(item);
+
+    const notifTargetRole: NotificationTargetRole =
+      cleanAudience === 'managers'
+        ? 'branch-manager'
+        : cleanAudience === 'staff'
+          ? 'staff'
+          : cleanAudience === 'customers'
+            ? 'customer'
+            : 'all';
+    pushNotification(db, {
+      branchId: targetBranchId,
+      targetRole: notifTargetRole,
+      title: `News: ${item.title}`,
+      body: item.message,
+      category: 'news',
+    });
+
+    appendAudit(db, {
+      branchId: targetBranchId,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'POST_NEWS',
+      entityType: 'news',
+      entityId: item.id,
+      details: `Published "${item.title}" for audience=${cleanAudience}`,
+    });
+    writeDb(db);
+    res.status(201).json(item);
+  });
+
+  app.patch('/api/news/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const item = (db.newsAnnouncements ?? []).find((n) => n.id === Number(req.params.id));
+    if (!item) return res.status(404).json({ error: 'Announcement not found.' });
+    if (scope.role !== 'super-admin' && item.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Managers can only edit news for their own branch.' });
+    }
+    const { title, message, audience, severity, isActive, expiresAt } = req.body ?? {};
+    if (typeof title === 'string' && title.trim()) item.title = title.trim().slice(0, 120);
+    if (typeof message === 'string' && message.trim()) item.message = message.trim().slice(0, 500);
+    if (typeof isActive === 'boolean') item.isActive = isActive;
+    if (severity && ['info', 'update', 'alert', 'maintenance'].includes(severity)) {
+      item.severity = severity as NewsSeverity;
+    }
+    if (audience) {
+      const allowed: NewsAudience[] =
+        scope.role === 'super-admin'
+          ? ['all', 'managers', 'staff', 'customers', 'staff_and_customers']
+          : ['staff', 'customers', 'staff_and_customers'];
+      if (allowed.includes(audience)) item.audience = audience as NewsAudience;
+    }
+    if (expiresAt !== undefined) item.expiresAt = expiresAt ? String(expiresAt) : null;
+    writeDb(db);
+    res.json(item);
+  });
+
+  app.delete('/api/news/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    if (!Array.isArray(db.newsAnnouncements)) db.newsAnnouncements = [];
+    const idx = db.newsAnnouncements.findIndex((n) => n.id === Number(req.params.id));
+    if (idx === -1) return res.status(404).json({ error: 'Announcement not found.' });
+    const target = db.newsAnnouncements[idx];
+    if (scope.role !== 'super-admin' && target.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Managers can only delete news for their own branch.' });
+    }
+    db.newsAnnouncements.splice(idx, 1);
+    writeDb(db);
+    res.json({ ok: true, deletedId: target.id });
+  });
+
+  // Portal Notifications (Desktop / Mobile popup polling & read state)
+  app.get('/api/notifications', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    const db = readDb();
+    const list = filterNotificationsForUser(db.portalNotifications ?? [], {
+      id: actor.userId,
+      role: scope.role,
+      branchId: scope.branchId,
+      customerId: actor.customerId ?? null,
+    }).slice(0, 60);
+    res.json(list);
+  });
+
+  app.post('/api/notifications/:id/read', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const db = readDb();
+    const notif = (db.portalNotifications ?? []).find((n) => n.id === Number(req.params.id));
+    if (!notif) return res.status(404).json({ error: 'Notification not found.' });
+    if (!notif.readByUserIds.includes(actor.userId)) {
+      notif.readByUserIds.push(actor.userId);
+      writeDb(db);
+    }
+    res.json({ ok: true, id: notif.id });
+  });
+
+  app.post('/api/notifications/read-all', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    const db = readDb();
+    const visible = filterNotificationsForUser(db.portalNotifications ?? [], {
+      id: actor.userId,
+      role: scope.role,
+      branchId: scope.branchId,
+      customerId: actor.customerId ?? null,
+    });
+    let changed = false;
+    for (const n of visible) {
+      if (!n.readByUserIds.includes(actor.userId)) {
+        n.readByUserIds.push(actor.userId);
+        changed = true;
+      }
+    }
+    if (changed) writeDb(db);
+    res.json({ ok: true });
+  });
+
   // Gemini AI Operations & Upgrade Copilot
   app.post('/api/ai/manage', async (req, res) => {
     const actor = requireAuth(req, res);
     if (!actor) return;
     const scope = getEffectiveScope(actor);
     if (!hasPermission(scope.role, 'ai.copilot')) {
-      return res.status(403).json({ error: 'AI Copilot is available to Admin & Branch Managers.' });
+      return res.status(403).json({ error: 'AI Copilot is not enabled for this portal.' });
     }
     const db = readDb();
     if (!requireBranchModule(db, scope, 'ai', res)) return;

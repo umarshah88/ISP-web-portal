@@ -91,12 +91,33 @@ export interface SmtpConfig {
   configured: boolean;
 }
 
+export type WhatsAppLinkMode = 'cloud_api' | 'web_qr';
+export type WhatsAppQrStatus =
+  | 'disconnected'
+  | 'qr_ready'
+  | 'awaiting_bridge'
+  | 'connected'
+  | 'error';
+
 export interface WhatsAppConfig {
   phoneNumberId: string;
   displayPhone: string;
   wabaId: string;
   coexistenceEnabled: boolean;
   connected: boolean;
+  linkMode?: WhatsAppLinkMode;
+  qrStatus?: WhatsAppQrStatus;
+  linkedAccountName?: string;
+  linkedPhone?: string;
+  lastQrGeneratedAt?: string | null;
+  lastConnectedAt?: string | null;
+  lastStatusNote?: string;
+  sessionName?: string;
+  bridgeUrl?: string;
+  bridgeConfigured?: boolean;
+  bridgeApiKeyHash?: string;
+  bridgeApiKeyPreview?: string;
+  pairingToken?: string;
 }
 
 export interface PaymentGatewayConfig {
@@ -219,6 +240,15 @@ export interface Customer {
   cnicBackDataUrl?: string;
   authProvider?: 'local' | 'google';
   googleUid?: string;
+  gpsLat?: number | null;
+  gpsLng?: number | null;
+  gpsAccuracyMeters?: number | null;
+  gpsCapturedAt?: string | null;
+  createdByUserId?: number | null;
+  createdByRole?: UserRole | null;
+  approvedByUserId?: number | null;
+  approvedAt?: string | null;
+  approvalState?: 'approved' | 'pending_approval' | 'rejected';
   createdAt: string;
 }
 
@@ -344,6 +374,15 @@ export interface NcrRequest {
   staffRemarks: string;
   internalNotes: string;
   updates: NcrStatusUpdate[];
+  gpsLat?: number | null;
+  gpsLng?: number | null;
+  gpsAccuracyMeters?: number | null;
+  gpsCapturedAt?: string | null;
+  createdByUserId?: number | null;
+  createdByRole?: UserRole | null;
+  portalUserId?: number | null;
+  customerId?: number | null;
+  approvalState?: 'pending_approval' | 'approved' | 'rejected';
   createdAt: string;
   updatedAt: string;
 }
@@ -403,7 +442,7 @@ export interface WhatsAppLog {
   messageType: 'invoice' | 'welcome' | 'suspension' | 'complaint_update' | 'chat';
   content: string;
   metaMessageId: string;
-  status: 'sent' | 'delivered' | 'read' | 'failed';
+  status: 'sent' | 'delivered' | 'read' | 'queued' | 'failed';
   createdAt: string;
 }
 
@@ -806,6 +845,110 @@ export interface SiteCmsRevision {
   snapshot: SiteCmsConfig;
 }
 
+export type WalletProvider = 'easypaisa' | 'jazzcash' | 'bank';
+
+export type PaymentRequestStatus =
+  | 'pending_mpin'
+  | 'approved'
+  | 'rejected'
+  | 'expired'
+  | 'credit_applied';
+
+export interface PackageChangeRequest {
+  id: number;
+  branchId: number;
+  customerId: number;
+  fromPackageId: number;
+  fromPackageName: string;
+  fromPackagePrice: number;
+  toPackageId: number;
+  toPackageName: string;
+  toPackagePrice: number;
+  changeType: 'upgrade' | 'downgrade' | 'lateral';
+  daysRemaining: number;
+  cycleDays: number;
+  proratedCharge: number;
+  creditAmount: number;
+  paymentProvider: WalletProvider;
+  accountIdentifier: string;
+  gatewayMode: 'live' | 'sandbox_awaiting_gateway';
+  mpinRequestRef: string;
+  status: PaymentRequestStatus;
+  statusNote: string;
+  requestedAt: string;
+  respondedAt?: string | null;
+}
+
+export interface PaymentRecord {
+  id: number;
+  branchId: number;
+  customerId: number;
+  invoiceId?: number | null;
+  invoiceNumber?: string | null;
+  packageChangeId?: number | null;
+  purpose: 'invoice' | 'package_upgrade' | 'package_downgrade_credit' | 'manual';
+  amount: number;
+  method: PaymentMethod;
+  accountIdentifier?: string;
+  transactionRef: string;
+  status: 'completed' | 'pending_mpin' | 'failed' | 'credited';
+  notes?: string;
+  createdAt: string;
+}
+
+export type NewsAudience =
+  | 'all'
+  | 'managers'
+  | 'staff'
+  | 'customers'
+  | 'staff_and_customers';
+
+export type NewsSeverity = 'info' | 'update' | 'alert' | 'maintenance';
+
+export interface NewsAnnouncement {
+  id: number;
+  branchId: number | null;
+  title: string;
+  message: string;
+  audience: NewsAudience;
+  severity: NewsSeverity;
+  createdByUserId: number;
+  createdByName: string;
+  createdByRole: UserRole;
+  isActive: boolean;
+  expiresAt?: string | null;
+  createdAt: string;
+}
+
+export type NotificationTargetRole =
+  | 'all'
+  | 'super-admin'
+  | 'branch-manager'
+  | 'staff'
+  | 'customer';
+
+export interface PortalNotification {
+  id: number;
+  branchId: number | null;
+  targetUserId: number | null;
+  targetCustomerId: number | null;
+  targetRole: NotificationTargetRole;
+  title: string;
+  body: string;
+  category:
+    | 'ncr'
+    | 'customer'
+    | 'complaint'
+    | 'payment'
+    | 'package'
+    | 'invoice'
+    | 'news'
+    | 'system';
+  linkView?: string;
+  readByUserIds: number[];
+  createdAt: string;
+}
+
 export interface AppDatabase {
   branches: Branch[];
   users: User[];
@@ -826,6 +969,10 @@ export interface AppDatabase {
   apiKeys: ApiKeyRecord[];
   auditLogs: AuditLog[];
   ncrRequests?: NcrRequest[];
+  packageChangeRequests?: PackageChangeRequest[];
+  paymentRecords?: PaymentRecord[];
+  newsAnnouncements?: NewsAnnouncement[];
+  portalNotifications?: PortalNotification[];
   siteCms?: SiteCmsConfig;
   cmsRevisions?: SiteCmsRevision[];
 }

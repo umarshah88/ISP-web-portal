@@ -915,31 +915,82 @@ export const PackagesView: React.FC<{
     isActive: true,
   });
   const [savingEdit, setSavingEdit] = useState(false);
+  const [pkgNotice, setPkgNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  const isSuperAdmin = activeUser.role === 'super-admin';
   const canManage = hasPermission(activeUser.role, 'packages.manage');
+  const canMutatePkg = (p: Package) => isSuperAdmin || (activeUser.branchId !== null && p.branchId === activeUser.branchId);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiRequest(
-      '/api/packages',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          ...form,
-          branchId: form.branchId ? Number(form.branchId) : null,
-          features: form.featuresText
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean),
-        }),
-      },
-      activeUser.id
-    );
-    setForm({ ...form, name: '', description: '' });
-    await onRefresh();
+    setPkgNotice(null);
+    try {
+      await apiRequest(
+        '/api/packages',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ...form,
+            branchId: isSuperAdmin ? (form.branchId ? Number(form.branchId) : null) : activeUser.branchId,
+            features: form.featuresText
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+          }),
+        },
+        activeUser.id
+      );
+      setForm({ ...form, name: '', description: '' });
+      setPkgNotice({ type: 'ok', text: 'Package created.' });
+      await onRefresh();
+    } catch (err) {
+      setPkgNotice({ type: 'err', text: err instanceof Error ? err.message : 'Failed to create package.' });
+    }
+  };
+
+  const handleCloneForBranch = async (p: Package) => {
+    setPkgNotice(null);
+    try {
+      const branchCode = branches.find((b) => b.id === activeUser.branchId)?.code ?? 'BR';
+      await apiRequest(
+        '/api/packages',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            branchId: activeUser.branchId,
+            name: `${p.name} (${branchCode})`,
+            category: p.category === 'business' ? 'business' : 'domestic',
+            speedMbps: p.speedMbps,
+            dataCapGb: p.dataCapGb,
+            price: p.price,
+            validityDays: p.validityDays || 30,
+            taxPercent: p.taxPercent || 0,
+            setupFee: p.setupFee || 0,
+            description: p.description ?? '',
+            features: Array.isArray(p.features) ? p.features : [],
+          }),
+        },
+        activeUser.id
+      );
+      setPkgNotice({
+        type: 'ok',
+        text: `Cloned "${p.name}" for your branch. You can now edit its pricing and details freely.`,
+      });
+      await onRefresh();
+    } catch (err) {
+      setPkgNotice({ type: 'err', text: err instanceof Error ? err.message : 'Failed to clone package.' });
+    }
   };
 
   const openEdit = (p: Package) => {
+    if (!canMutatePkg(p)) {
+      setPkgNotice({
+        type: 'err',
+        text: 'Global HQ packages are read-only for branches. Click "Clone for Branch" to customize your own version.',
+      });
+      return;
+    }
+    setPkgNotice(null);
     const isBiz =
       p.category === 'business' || (!p.category && !p.name.toLowerCase().includes('diamond'));
     setEditingPkg(p);
@@ -961,6 +1012,7 @@ export const PackagesView: React.FC<{
     e.preventDefault();
     if (!editingPkg) return;
     setSavingEdit(true);
+    setPkgNotice(null);
     try {
       await apiRequest(
         `/api/packages/${editingPkg.id}`,
@@ -968,7 +1020,7 @@ export const PackagesView: React.FC<{
           method: 'PATCH',
           body: JSON.stringify({
             branchId:
-              activeUser.role === 'super-admin'
+              isSuperAdmin
                 ? editDraft.branchId
                   ? Number(editDraft.branchId)
                   : null
@@ -990,19 +1042,46 @@ export const PackagesView: React.FC<{
         activeUser.id
       );
       setEditingPkg(null);
+      setPkgNotice({ type: 'ok', text: 'Package updated.' });
       await onRefresh();
+    } catch (err) {
+      setPkgNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save package changes.',
+      });
     } finally {
       setSavingEdit(false);
     }
   };
 
   const handleDeletePackage = async (id: number) => {
-    await apiRequest(`/api/packages/${id}`, { method: 'DELETE' });
-    await onRefresh();
+    setPkgNotice(null);
+    try {
+      await apiRequest(`/api/packages/${id}`, { method: 'DELETE' });
+      setPkgNotice({ type: 'ok', text: 'Package removed.' });
+      await onRefresh();
+    } catch (err) {
+      setPkgNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to delete package.',
+      });
+    }
   };
 
   return (
     <div className="space-y-6">
+      {pkgNotice && (
+        <div
+          role={pkgNotice.type === 'err' ? 'alert' : 'status'}
+          className={`px-4 py-2.5 text-xs font-medium rounded-lg border ${
+            pkgNotice.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          {pkgNotice.text}
+        </div>
+      )}
       {canManage && (
         <form
           onSubmit={handleAdd}
@@ -1306,22 +1385,33 @@ export const PackagesView: React.FC<{
                   </td>
                   {canManage && (
                     <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
+                      {canMutatePkg(p) ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(p)}
+                            className="px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeletePackage(p.id)}
+                            className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => openEdit(p)}
-                          className="px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                          onClick={() => void handleCloneForBranch(p)}
+                          className="px-2.5 py-1 text-xs font-semibold text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-50 cursor-pointer whitespace-nowrap"
+                          title="Global HQ plan — clone to your branch to customize pricing"
                         >
-                          Edit
+                          Clone for Branch
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeletePackage(p.id)}
-                          className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      )}
                     </td>
                   )}
                 </tr>

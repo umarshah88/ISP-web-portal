@@ -25,6 +25,7 @@ interface BranchPublicPageProps {
   onNavigatePage: (page: PublicPageSlug) => void;
   onEnterWorkspace: (portal: PortalType, branchCode?: string) => void;
   onSelectBranchPage: (branchCode: string) => void;
+  onRequestConnection?: (branchId: number, packageId?: number, areaNote?: string) => void;
 }
 
 export const BranchPublicPage: React.FC<BranchPublicPageProps> = ({
@@ -37,6 +38,7 @@ export const BranchPublicPage: React.FC<BranchPublicPageProps> = ({
   onNavigatePage,
   onEnterWorkspace,
   onSelectBranchPage,
+  onRequestConnection,
 }) => {
   if (!branch) {
     return (
@@ -130,7 +132,11 @@ export const BranchPublicPage: React.FC<BranchPublicPageProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onNavigatePage('register')}
+              onClick={() =>
+                onRequestConnection
+                  ? onRequestConnection(branch.id)
+                  : onNavigatePage('register')
+              }
               className="px-3.5 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer whitespace-nowrap"
             >
               New Connection
@@ -164,7 +170,11 @@ export const BranchPublicPage: React.FC<BranchPublicPageProps> = ({
             <div className="flex flex-wrap gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => onNavigatePage('register')}
+                onClick={() =>
+                  onRequestConnection
+                    ? onRequestConnection(branch.id)
+                    : onNavigatePage('register')
+                }
                 className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer"
               >
                 Request Connection at This Branch <ArrowRight className="w-4 h-4" />
@@ -284,7 +294,11 @@ export const BranchPublicPage: React.FC<BranchPublicPageProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={() => onNavigatePage('register')}
+                            onClick={() =>
+                              onRequestConnection
+                                ? onRequestConnection(pkg.branchId ?? branch.id, pkg.id)
+                                : onNavigatePage('register')
+                            }
                             className="px-3.5 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer"
                           >
                             Apply
@@ -325,7 +339,11 @@ export const BranchPublicPage: React.FC<BranchPublicPageProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={() => onNavigatePage('register')}
+                            onClick={() =>
+                              onRequestConnection
+                                ? onRequestConnection(pkg.branchId ?? branch.id, pkg.id)
+                                : onNavigatePage('register')
+                            }
                             className="px-3.5 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer"
                           >
                             Apply
