@@ -3651,19 +3651,83 @@ if (str_starts_with($route, '/admin/system/')) {
             respond(['error' => 'Invalid GitHub ZIP archive. No files changed.'], 502);
         }
         try {
+            // Inspect archive layout first before touching any live files
+            $stripPrefix = static function (string $name): string {
+                $slashPos = strpos($name, '/');
+                return $slashPos !== false ? substr($name, $slashPos + 1) : $name;
+            };
+            $isCompiledHtml = static function (string $html): bool {
+                $lower = strtolower($html);
+                if (str_contains($lower, '/src/main.tsx') || str_contains($lower, '/src/main.ts')) {
+                    return false;
+                }
+                return preg_match('#/assets/[^"\']+\.js#i', $html) === 1;
+            };
+
+            $hasCompiledDist = false;
+            $hasCompiledRoot = false;
+            $hasNestedHostinger = false;
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $name = (string) $zip->getNameIndex($i);
                 if (str_ends_with($name, '/')) continue;
-                $slashPos = strpos($name, '/');
-                $rel = $slashPos !== false ? substr($name, $slashPos + 1) : $name;
-                if (!nexgenSafeZipPath($rel)) continue;
+                $rel = str_replace('\\', '/', $stripPrefix($name));
+                if ($rel === 'dist/index.html') {
+                    $html = (string) ($zip->getFromIndex($i) ?: '');
+                    if ($isCompiledHtml($html)) $hasCompiledDist = true;
+                } elseif ($rel === 'index.html') {
+                    $html = (string) ($zip->getFromIndex($i) ?: '');
+                    if ($isCompiledHtml($html)) $hasCompiledRoot = true;
+                } elseif (str_starts_with($rel, 'hostinger-php-laravel/public_html/')) {
+                    $hasNestedHostinger = true;
+                }
+            }
+
+            if (!$hasCompiledDist && !$hasCompiledRoot) {
+                $zip->close();
+                @unlink($tmpZip);
+                @unlink($snapPath);
+                respond([
+                    'error' => 'Update blocked to protect your live site: this GitHub branch contains raw source code (index.html references /src/main.tsx) and no compiled production build (dist/index.html). Shared Hostinger hosting cannot compile TypeScript/JSX. Download and upload the prebuilt Hostinger ZIP from Setup & Diagnostics, or commit a compiled dist/ folder to GitHub.',
+                ], 400);
+            }
+
+            $blockedPrefixes = ['src/', 'server/', 'node_modules/', '.git/', 'data/', 'storage/', 'database/', 'hostinger-php-laravel/', 'dev-dist/', '.playwright-cli/'];
+            $blockedExact = ['.env', '.env.example', 'config.php', 'server.ts', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'metadata.json', 'index.html'];
+
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $name = (string) $zip->getNameIndex($i);
+                if (str_ends_with($name, '/')) continue;
+                $rel = str_replace('\\', '/', $stripPrefix($name));
+                $targetRel = null;
+
+                if ($hasCompiledDist && str_starts_with($rel, 'dist/')) {
+                    $mapped = substr($rel, 5);
+                    if ($mapped !== '' && !str_starts_with($mapped, 'src/')) {
+                        $targetRel = $mapped;
+                    }
+                } elseif ($hasNestedHostinger && str_starts_with($rel, 'hostinger-php-laravel/public_html/')) {
+                    $mapped = substr($rel, strlen('hostinger-php-laravel/public_html/'));
+                    if (in_array($mapped, ['index.php', '.htaccess', 'ads.txt', 'install.php', 'api/index.php'], true)) {
+                        $targetRel = $mapped;
+                    }
+                } elseif (!$hasCompiledDist && $hasCompiledRoot) {
+                    $skip = in_array($rel, $blockedExact, true) && $rel !== 'index.html';
+                    if (!$skip) {
+                        foreach ($blockedPrefixes as $bp) {
+                            if (str_starts_with($rel, $bp)) { $skip = true; break; }
+                        }
+                    }
+                    if (!$skip) $targetRel = $rel;
+                }
+
+                if ($targetRel === null || !nexgenSafeZipPath($targetRel)) continue;
                 $content = $zip->getFromIndex($i);
                 if ($content === false) continue;
-                $dest = $rootDir . '/' . $rel;
+                $dest = $rootDir . '/' . $targetRel;
                 $parent = dirname($dest);
                 if (!is_dir($parent)) @mkdir($parent, 0755, true);
                 if (@file_put_contents($dest, $content) === false) {
-                    throw new RuntimeException("Write failed for {$rel}");
+                    throw new RuntimeException("Write failed for {$targetRel}");
                 }
                 $applied++;
             }
