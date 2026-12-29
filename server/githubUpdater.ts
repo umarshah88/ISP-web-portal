@@ -33,9 +33,9 @@ export interface GitHubUpdateSnapshot {
 }
 
 const DEFAULT_CONFIG: GitHubUpdaterConfig = {
-  owner: '',
-  repo: '',
-  branch: 'main',
+  owner: process.env.GITHUB_UPDATE_OWNER?.trim() || 'umarshah88',
+  repo: process.env.GITHUB_UPDATE_REPO?.trim() || 'ISP-web-portal',
+  branch: process.env.GITHUB_UPDATE_BRANCH?.trim() || 'main',
   installedSha: null,
   installedVersion: null,
   lastCheckedAt: null,
@@ -46,7 +46,13 @@ export function readGitHubUpdaterConfig(): GitHubUpdaterConfig {
   try {
     if (!fs.existsSync(CONFIG_PATH)) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-    return { ...DEFAULT_CONFIG, ...parsed };
+    return {
+      ...DEFAULT_CONFIG,
+      ...parsed,
+      owner: parsed?.owner || DEFAULT_CONFIG.owner,
+      repo: parsed?.repo || DEFAULT_CONFIG.repo,
+      branch: parsed?.branch || DEFAULT_CONFIG.branch,
+    };
   } catch {
     return { ...DEFAULT_CONFIG };
   }
@@ -117,6 +123,11 @@ export async function checkGitHubUpdates(): Promise<{
       signal: AbortSignal.timeout(10_000),
     });
     if (!resp.ok) {
+      if (resp.status === 404) {
+        throw new Error(
+          `GitHub returned HTTP 404 for ${checked.owner}/${checked.repo}@${checked.branch}. If this repository is private, set the GITHUB_TOKEN environment variable on your server (or make the repo public) so update checks can read it.`
+        );
+      }
       throw new Error(`GitHub API returned HTTP ${resp.status}. Verify repo name, branch, and visibility.`);
     }
     return (await resp.json()) as {

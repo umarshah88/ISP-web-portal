@@ -3429,15 +3429,51 @@ if (str_starts_with($route, '/admin/system/')) {
     $snapDir = $rootDir . '/storage/update-backups';
     if (!is_dir($snapDir)) @mkdir($snapDir, 0750, true);
     $readGhCfg = function () use ($cfgFile): array {
-        $def = ['repo' => '', 'branch' => 'main', 'currentVersion' => '1.0.0', 'lastCheckedAt' => null, 'lastInstalledCommit' => null];
+        $defOwner = trim((string) (getenv('GITHUB_UPDATE_OWNER') ?: 'umarshah88'));
+        $defRepo = trim((string) (getenv('GITHUB_UPDATE_REPO') ?: 'ISP-web-portal'));
+        $defBranch = trim((string) (getenv('GITHUB_UPDATE_BRANCH') ?: 'main'));
+        $def = [
+            'owner' => $defOwner,
+            'repo' => $defRepo,
+            'branch' => $defBranch,
+            'fullRepo' => $defOwner . '/' . $defRepo,
+            'currentVersion' => '1.0.0',
+            'installedSha' => null,
+            'lastCheckedAt' => null,
+            'lastUpdatedAt' => null,
+            'lastInstalledCommit' => null,
+        ];
         if (!is_file($cfgFile)) return $def;
         $d = json_decode((string) @file_get_contents($cfgFile), true);
-        return is_array($d) ? array_merge($def, $d) : $def;
+        if (!is_array($d)) return $def;
+        $merged = array_merge($def, $d);
+        if (empty($merged['owner']) && !empty($merged['repo']) && str_contains((string) $merged['repo'], '/')) {
+            [$ow, $rp] = explode('/', (string) $merged['repo'], 2);
+            $merged['owner'] = trim($ow);
+            $merged['repo'] = trim($rp);
+        }
+        if (empty($merged['owner'])) $merged['owner'] = $defOwner;
+        if (empty($merged['repo'])) $merged['repo'] = $defRepo;
+        if (empty($merged['branch'])) $merged['branch'] = $defBranch;
+        $merged['fullRepo'] = $merged['owner'] . '/' . $merged['repo'];
+        if (empty($merged['installedSha']) && !empty($merged['lastInstalledCommit'])) {
+            $merged['installedSha'] = $merged['lastInstalledCommit'];
+        }
+        return $merged;
     };
+    $ghToken = trim((string) (getenv('GITHUB_TOKEN') ?: ''));
     $listSnaps = function () use ($snapDir): array {
         $out = [];
         foreach (glob($snapDir . '/snap-*.zip') ?: [] as $f) {
-            $out[] = ['id' => basename($f, '.zip'), 'createdAt' => gmdate('c', (int) filemtime($f)), 'sizeBytes' => (int) filesize($f)];
+            $out[] = [
+                'id' => basename($f, '.zip'),
+                'createdAt' => gmdate('c', (int) filemtime($f)),
+                'previousSha' => null,
+                'targetSha' => 'snapshot',
+                'actorName' => 'Hostinger Admin',
+                'files' => [],
+                'sizeBytes' => (int) filesize($f),
+            ];
         }
         usort($out, fn($a, $b) => strcmp($b['createdAt'], $a['createdAt']));
         return $out;
@@ -3457,9 +3493,21 @@ if (str_starts_with($route, '/admin/system/')) {
                 'zipArchiveAvailable' => class_exists('ZipArchive'),
             ],
             'github' => $gh,
+            'githubUpdater' => [
+                'config' => [
+                    'owner' => $gh['owner'],
+                    'repo' => $gh['repo'],
+                    'branch' => $gh['branch'],
+                    'installedSha' => $gh['installedSha'],
+                    'lastCheckedAt' => $gh['lastCheckedAt'],
+                    'lastUpdatedAt' => $gh['lastUpdatedAt'],
+                ],
+                'tokenConfigured' => $ghToken !== '',
+                'snapshots' => $listSnaps(),
+            ],
             'snapshots' => $listSnaps(),
             'backups' => [],
-            'jobQueue' => ['pending' => 0, 'running' => 0, 'completed' => 0, 'failed' => 0],
+            'jobQueue' => ['pendingCount' => 0, 'running' => false, 'jobs' => []],
             'observability' => ['totalSampledRequests' => 0, 'p50Ms' => 0, 'p95Ms' => 0, 'p99Ms' => 0, 'routes' => [], 'recentSpans' => [], 'recentLogs' => []],
             'cache' => ['backend' => 'php-opcache-or-host', 'redisConfigured' => false, 'redisConnected' => false, 'entries' => 0, 'hits' => 0, 'misses' => 0, 'hitRatePercent' => 0, 'lastRedisError' => null],
             'circuitBreakers' => [],
@@ -3468,13 +3516,21 @@ if (str_starts_with($route, '/admin/system/')) {
 
     if ($route === '/admin/system/github/config' && $method === 'POST') {
         $b = getJsonBody();
-        $repo = trim((string) ($b['repo'] ?? ''));
+        $rawOwner = trim((string) ($b['owner'] ?? ''));
+        $rawRepo = trim((string) ($b['repo'] ?? ''));
+        if ($rawOwner === '' && str_contains($rawRepo, '/')) {
+            [$rawOwner, $rawRepo] = explode('/', $rawRepo, 2);
+            $rawOwner = trim($rawOwner);
+            $rawRepo = trim($rawRepo);
+        }
         $branch = trim((string) ($b['branch'] ?? 'main')) ?: 'main';
-        if ($repo !== '' && !preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repo)) {
-            respond(['error' => 'Repo must be in owner/repo format.'], 400);
+        if (!preg_match('/^[A-Za-z0-9_.-]+$/', $rawOwner) || !preg_match('/^[A-Za-z0-9_.-]+$/', $rawRepo)) {
+            respond(['error' => 'Valid GitHub owner and repository name are required.'], 400);
         }
         $cfg = $readGhCfg();
-        $cfg['repo'] = $repo;
+        $cfg['owner'] = $rawOwner;
+        $cfg['repo'] = $rawRepo;
+        $cfg['fullRepo'] = $rawOwner . '/' . $rawRepo;
         $cfg['branch'] = preg_replace('/[^A-Za-z0-9._\/-]/', '', $branch);
         @file_put_contents($cfgFile, json_encode($cfg, JSON_PRETTY_PRINT), LOCK_EX);
         respond(['ok' => true, 'config' => $cfg]);
@@ -3482,33 +3538,41 @@ if (str_starts_with($route, '/admin/system/')) {
 
     if ($route === '/admin/system/github/check' && $method === 'GET') {
         $cfg = $readGhCfg();
-        if (empty($cfg['repo'])) respond(['error' => 'Configure a GitHub owner/repo first.'], 400);
+        if (empty($cfg['owner']) || empty($cfg['repo'])) respond(['error' => 'Configure a GitHub owner/repo first.'], 400);
         if (!function_exists('curl_init')) respond(['error' => 'PHP cURL extension is required for GitHub update checks.'], 500);
-        $url = 'https://api.github.com/repos/' . $cfg['repo'] . '/commits/' . rawurlencode($cfg['branch']);
+        $url = 'https://api.github.com/repos/' . rawurlencode($cfg['owner']) . '/' . rawurlencode($cfg['repo']) . '/commits/' . rawurlencode($cfg['branch']);
+        $headers = ['User-Agent: NexGen-ISP-Updater', 'Accept: application/vnd.github+json', 'X-GitHub-Api-Version: 2022-11-28'];
+        if ($ghToken !== '') $headers[] = 'Authorization: Bearer ' . $ghToken;
         $ch = curl_init($url);
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 12, CURLOPT_HTTPHEADER => ['User-Agent: NexGen-ISP-Updater', 'Accept: application/vnd.github+json']]);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 12, CURLOPT_HTTPHEADER => $headers]);
         $raw = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
-        if ($code < 200 || $code >= 300 || !$raw) respond(['error' => "GitHub API returned HTTP {$code}."], 502);
+        if ($code === 404) {
+            respond(['error' => "GitHub returned HTTP 404 for {$cfg['fullRepo']}@{$cfg['branch']}. If this repository is private, set GITHUB_TOKEN on your server (or make it public) so update checks can read it."], 502);
+        }
+        if ($code < 200 || $code >= 300 || !$raw) respond(['error' => "GitHub API returned HTTP {$code} for {$cfg['fullRepo']}."], 502);
         $json = json_decode((string) $raw, true);
         $latestSha = (string) ($json['sha'] ?? '');
         $cfg['lastCheckedAt'] = gmdate('c');
         @file_put_contents($cfgFile, json_encode($cfg, JSON_PRETTY_PRINT), LOCK_EX);
+        $curSha = $cfg['installedSha'] ?? $cfg['lastInstalledCommit'] ?? null;
         respond([
-            'repo' => $cfg['repo'],
-            'branch' => $cfg['branch'],
-            'currentCommit' => $cfg['lastInstalledCommit'],
-            'latestCommit' => $latestSha,
-            'latestMessage' => (string) ($json['commit']['message'] ?? ''),
-            'updateAvailable' => $latestSha !== '' && $latestSha !== ($cfg['lastInstalledCommit'] ?? ''),
-            'checkedAt' => $cfg['lastCheckedAt'],
+            'configured' => true,
+            'updateAvailable' => $latestSha !== '' && $latestSha !== $curSha,
+            'currentSha' => $curSha,
+            'latestSha' => $latestSha !== '' ? $latestSha : null,
+            'latestMessage' => isset($json['commit']['message']) ? strtok((string) $json['commit']['message'], "\n") : null,
+            'latestAuthor' => $json['commit']['author']['name'] ?? null,
+            'latestDate' => $json['commit']['author']['date'] ?? null,
+            'latestUrl' => $json['html_url'] ?? null,
+            'config' => $cfg,
         ]);
     }
 
     if ($route === '/admin/system/github/install' && $method === 'POST') {
         $cfg = $readGhCfg();
-        if (empty($cfg['repo'])) respond(['error' => 'Configure a GitHub owner/repo first.'], 400);
+        if (empty($cfg['owner']) || empty($cfg['repo'])) respond(['error' => 'Configure a GitHub owner/repo first.'], 400);
         if (!class_exists('ZipArchive') || !function_exists('curl_init')) {
             respond(['error' => 'Host PHP requires both ZipArchive and cURL extensions for auto-install.'], 500);
         }
@@ -3525,17 +3589,20 @@ if (str_starts_with($route, '/admin/system/')) {
         $backupZip->close();
 
         $tmpZip = $snapDir . '/download-' . time() . '.zip';
-        $dlUrl = 'https://codeload.github.com/' . $cfg['repo'] . '/zip/refs/heads/' . rawurlencode($cfg['branch']);
+        $targetSha = trim((string) ((getJsonBody())['targetSha'] ?? ''));
+        $dlUrl = 'https://codeload.github.com/' . rawurlencode($cfg['owner']) . '/' . rawurlencode($cfg['repo']) . '/zip/refs/heads/' . rawurlencode($cfg['branch']);
+        $dlHeaders = ['User-Agent: NexGen-ISP-Updater'];
+        if ($ghToken !== '') $dlHeaders[] = 'Authorization: Bearer ' . $ghToken;
         $fp = fopen($tmpZip, 'wb');
         $ch = curl_init($dlUrl);
-        curl_setopt_array($ch, [CURLOPT_FILE => $fp, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 60, CURLOPT_HTTPHEADER => ['User-Agent: NexGen-ISP-Updater']]);
+        curl_setopt_array($ch, [CURLOPT_FILE => $fp, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 60, CURLOPT_HTTPHEADER => $dlHeaders]);
         curl_exec($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
         fclose($fp);
         if ($httpCode < 200 || $httpCode >= 300 || !is_file($tmpZip) || filesize($tmpZip) < 128) {
             @unlink($tmpZip);
-            respond(['error' => "Failed downloading GitHub archive (HTTP {$httpCode}). No files changed."], 502);
+            respond(['error' => "Failed downloading GitHub archive from {$cfg['fullRepo']} (HTTP {$httpCode}). No files changed."], 502);
         }
         $zip = new ZipArchive();
         $applied = 0;
@@ -3562,8 +3629,13 @@ if (str_starts_with($route, '/admin/system/')) {
             }
             $zip->close();
             @unlink($tmpZip);
-            auditLog($pdo, null, $actor['name'], $actor['role'], 'GITHUB_UPDATE_INSTALLED', 'system', $snapId, "Applied {$applied} files from {$cfg['repo']}@{$cfg['branch']}");
-            respond(['ok' => true, 'snapshotId' => $snapId, 'appliedFiles' => $applied]);
+            $installedSha = preg_match('/^[a-f0-9]{7,40}$/i', $targetSha) ? $targetSha : $cfg['branch'];
+            $cfg['installedSha'] = $installedSha;
+            $cfg['lastInstalledCommit'] = $installedSha;
+            $cfg['lastUpdatedAt'] = gmdate('c');
+            @file_put_contents($cfgFile, json_encode($cfg, JSON_PRETTY_PRINT), LOCK_EX);
+            auditLog($pdo, null, $actor['name'], $actor['role'], 'GITHUB_UPDATE_INSTALLED', 'system', $snapId, "Applied {$applied} files from {$cfg['fullRepo']}@{$cfg['branch']}");
+            respond(['ok' => true, 'snapshotId' => $snapId, 'appliedFiles' => $applied, 'updatedFilesCount' => $applied, 'installedSha' => $installedSha]);
         } catch (Throwable $e) {
             $zip->close();
             @unlink($tmpZip);

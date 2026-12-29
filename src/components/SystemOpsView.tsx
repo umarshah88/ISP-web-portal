@@ -114,9 +114,9 @@ export const SystemOpsView: React.FC<{ activeUser: User }> = ({ activeUser }) =>
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // GitHub updater state
-  const [ghOwner, setGhOwner] = useState('');
-  const [ghRepo, setGhRepo] = useState('');
+  // GitHub updater state (pre-linked to the official repo by default)
+  const [ghOwner, setGhOwner] = useState('umarshah88');
+  const [ghRepo, setGhRepo] = useState('ISP-web-portal');
   const [ghBranch, setGhBranch] = useState('main');
   const [ghSaving, setGhSaving] = useState(false);
   const [ghChecking, setGhChecking] = useState(false);
@@ -134,9 +134,10 @@ export const SystemOpsView: React.FC<{ activeUser: User }> = ({ activeUser }) =>
         activeUser.id
       );
       setOverview(res);
-      setGhOwner((prev) => prev || res.githubUpdater.config.owner || '');
-      setGhRepo((prev) => prev || res.githubUpdater.config.repo || '');
-      setGhBranch((prev) => prev || res.githubUpdater.config.branch || 'main');
+      const ghCfg = res.githubUpdater?.config;
+      if (ghCfg?.owner) setGhOwner(ghCfg.owner);
+      if (ghCfg?.repo) setGhRepo(ghCfg.repo);
+      if (ghCfg?.branch) setGhBranch(ghCfg.branch);
     } catch (err) {
       setBanner({
         type: 'error',
