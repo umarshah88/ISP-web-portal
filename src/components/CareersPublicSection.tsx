@@ -788,7 +788,7 @@ export const CareersPublicSection: React.FC<{
           {filteredJobs.map((job) => (
             <article
               key={job.id}
-              className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 hover:border-amber-400 transition-colors"
+              className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 transition-all duration-300 ease-out hover:scale-[1.015] hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-lg hover:shadow-slate-900/10 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:hover:translate-y-0"
             >
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                 <div className="space-y-1.5 min-w-0">
