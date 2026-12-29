@@ -533,4 +533,57 @@ CREATE TABLE IF NOT EXISTS `portal_notifications` (
   KEY `idx_notif_role` (`target_role`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `job_postings` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `branch_id` BIGINT UNSIGNED NULL,
+  `slug` VARCHAR(140) NOT NULL,
+  `title` VARCHAR(160) NOT NULL,
+  `department` VARCHAR(80) NOT NULL DEFAULT 'Operations',
+  `location` VARCHAR(120) NOT NULL,
+  `employment_type` ENUM('full-time','part-time','contract','internship') NOT NULL DEFAULT 'full-time',
+  `salary_range` VARCHAR(80) NOT NULL DEFAULT '',
+  `description` TEXT NOT NULL,
+  `requirements` TEXT NOT NULL,
+  `last_date` DATE NOT NULL,
+  `status` ENUM('draft','published','closed') NOT NULL DEFAULT 'published',
+  `notify_email` VARCHAR(160) NOT NULL DEFAULT 'hr@nexgentele.com',
+  `created_by_user_id` BIGINT UNSIGNED NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_job_slug` (`slug`),
+  KEY `idx_job_branch` (`branch_id`),
+  KEY `idx_job_status_date` (`status`, `last_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `job_applications` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `job_id` BIGINT UNSIGNED NOT NULL,
+  `job_title` VARCHAR(160) NOT NULL,
+  `job_slug` VARCHAR(140) NOT NULL,
+  `branch_id` BIGINT UNSIGNED NULL,
+  `full_name` VARCHAR(140) NOT NULL,
+  `father_name` VARCHAR(140) NOT NULL DEFAULT '',
+  `email` VARCHAR(160) NOT NULL,
+  `phone` VARCHAR(40) NOT NULL,
+  `cnic` VARCHAR(25) NOT NULL DEFAULT '',
+  `city` VARCHAR(80) NOT NULL,
+  `address` VARCHAR(300) NOT NULL DEFAULT '',
+  `expected_salary` VARCHAR(60) NOT NULL DEFAULT '',
+  `cover_letter` TEXT NOT NULL,
+  `education_json` JSON NOT NULL,
+  `experience_json` JSON NOT NULL,
+  `cv_file_name` VARCHAR(140) NOT NULL,
+  `cv_mime_type` VARCHAR(120) NOT NULL,
+  `cv_data_url` LONGTEXT NOT NULL,
+  `status` ENUM('new','shortlisted','interview','offered','hired','rejected') NOT NULL DEFAULT 'new',
+  `hr_notes` TEXT NOT NULL,
+  `applied_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_app_job` (`job_id`),
+  KEY `idx_app_branch` (`branch_id`),
+  KEY `idx_app_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 SET FOREIGN_KEY_CHECKS = 1;

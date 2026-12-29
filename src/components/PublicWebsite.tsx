@@ -42,6 +42,8 @@ interface PublicWebsiteProps {
   onEnterWorkspace: (portal: PortalType, branchCode?: string) => void;
   onRegistered: () => Promise<void>;
   externalRegPreselect?: { branchId: number; packageId?: number; areaNote?: string } | null;
+  initialJobSlug?: string | null;
+  onSelectJobSlug?: (slug: string | null) => void;
 }
 
 const DOING_ICONS = {
@@ -70,6 +72,8 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
   onEnterWorkspace,
   onRegistered,
   externalRegPreselect,
+  initialJobSlug,
+  onSelectJobSlug,
 }) => {
   const { isDark } = useTheme();
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -696,6 +700,8 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
               onStartRegistration={handleStartRegistration}
               onEnterCustomerPortal={() => onEnterWorkspace('customer')}
               onRegistered={onRegistered}
+              initialJobSlug={initialJobSlug}
+              onSelectJobSlug={onSelectJobSlug}
             />
             <AdSenseUnit
               monetization={cms.monetization}

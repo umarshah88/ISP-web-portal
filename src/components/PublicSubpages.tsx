@@ -32,6 +32,7 @@ import { filterPackagesForBranch, formatCurrencyPKR } from '../shared/ispRules';
 import type { PublicPageSlug } from '../shared/publicRoutes';
 import { getDefaultPackageMeta, sanitizeSafeUrl } from '../shared/siteCms';
 import type { Branch, CoverageArea, Package, SiteCmsConfig } from '../shared/types';
+import { CareersPublicSection } from './CareersPublicSection';
 import { CityAvailabilityChecker } from './CityAvailabilityChecker';
 import { FiberCoverageMap } from './FiberCoverageMap';
 import { NcrApplicationForm } from './NcrApplicationForm';
@@ -52,6 +53,8 @@ interface PublicSubpagesProps {
   onStartRegistration: (branchId: number | null, packageId?: number, areaNote?: string) => void;
   onEnterCustomerPortal: () => void;
   onRegistered: () => Promise<void>;
+  initialJobSlug?: string | null;
+  onSelectJobSlug?: (slug: string | null) => void;
 }
 
 const SubpageHeader: React.FC<{
@@ -119,6 +122,8 @@ export const PublicSubpages: React.FC<PublicSubpagesProps> = ({
   onStartRegistration,
   onEnterCustomerPortal,
   onRegistered,
+  initialJobSlug,
+  onSelectJobSlug,
 }) => {
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [fieldImgFailed, setFieldImgFailed] = useState(false);
@@ -1053,32 +1058,11 @@ export const PublicSubpages: React.FC<PublicSubpagesProps> = ({
           description={c.description}
           onBackHome={() => onNavigatePage('home')}
         />
-        <section className="mx-auto max-w-5xl px-6 py-12 space-y-4">
-          {c.roles.map((role, idx) => (
-            <div
-              key={idx}
-              className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-            >
-              <div>
-                <div className="text-xs font-mono text-amber-700 font-semibold">
-                  {role.location} · {role.type}
-                </div>
-                <h2 className="font-display text-lg font-bold text-slate-900 mt-1 flex items-center gap-2">
-                  <Briefcase className="w-4 h-4 text-slate-700" />
-                  {role.title}
-                </h2>
-                <p className="mt-1.5 text-sm text-slate-600">{role.details}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigatePage('contact')}
-                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Apply at Nearest Branch
-              </button>
-            </div>
-          ))}
-        </section>
+        <CareersPublicSection
+          companyName={cms.header.companyName}
+          initialJobSlug={initialJobSlug}
+          onSelectJobSlug={onSelectJobSlug}
+        />
       </div>
     );
   }

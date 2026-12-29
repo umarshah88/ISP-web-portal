@@ -116,9 +116,19 @@ import type {
   PortalNotification,
   PortalType,
   RadiusNasDevice,
+  ApplicationStatus,
+  JobApplication,
+  JobEmploymentType,
+  JobPosting,
+  JobStatus,
   UserRole,
   WalletProvider,
 } from './src/shared/types.ts';
+import {
+  isJobOpenForApplications,
+  slugifyJobTitle,
+  validateJobApplicationInput,
+} from './src/shared/careers.ts';
 import { runAiManagementCopilot } from './server/aiCopilot.ts';
 import {
   clearAuthCookie,
@@ -760,7 +770,13 @@ async function startServer() {
     }
     try {
       const zipBuffer = buildCompleteHostingerZip(readDb());
+      const distIndex = path.resolve(process.cwd(), 'dist', 'index.html');
+      const builtAt = fs.existsSync(distIndex)
+        ? fs.statSync(distIndex).mtime.toISOString()
+        : 'not-built';
       res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-NexGen-Dist-Built-At', builtAt);
       res.setHeader(
         'Content-Disposition',
         'attachment; filename="nexgentele-hostinger-php-mysql-complete.zip"'
@@ -6403,6 +6419,396 @@ async function startServer() {
     }
   });
 
+  // ---------- CAREERS & HR JOB BOARD + APPLICANT TRACKING ----------
+  const escapeHtmlMeta = (val: string) =>
+    val
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const toPublicJob = (j: JobPosting, branchNameMap: Map<number, string>) => ({
+    id: j.id,
+    branchId: j.branchId,
+    branchName: j.branchId ? branchNameMap.get(j.branchId) ?? 'Regional Branch' : 'Central HQ / All Branches',
+    slug: j.slug,
+    title: j.title,
+    department: j.department,
+    location: j.location,
+    employmentType: j.employmentType,
+    salaryRange: j.salaryRange,
+    description: j.description,
+    requirements: j.requirements,
+    lastDate: j.lastDate,
+    status: j.status,
+    isOpen: isJobOpenForApplications(j),
+    createdAt: j.createdAt,
+  });
+
+  app.get('/api/public/jobs', (_req, res) => {
+    const db = readDb();
+    const branchMap = new Map(db.branches.map((b) => [b.id, b.name]));
+    const jobs = (db.jobPostings ?? [])
+      .filter((j) => j.status === 'published')
+      .sort((a, b) => a.lastDate.localeCompare(b.lastDate))
+      .map((j) => toPublicJob(j, branchMap));
+    res.json({ jobs });
+  });
+
+  app.get('/api/public/jobs/:slug', (req, res) => {
+    const slug = String(req.params.slug || '').trim().toLowerCase();
+    const db = readDb();
+    const job = (db.jobPostings ?? []).find(
+      (j) => j.slug.toLowerCase() === slug && j.status === 'published'
+    );
+    if (!job) return res.status(404).json({ error: 'Job posting not found or no longer published.' });
+    const branchMap = new Map(db.branches.map((b) => [b.id, b.name]));
+    res.json({ job: toPublicJob(job, branchMap) });
+  });
+
+  app.post('/api/public/jobs/:slug/apply', (req, res) => {
+    const slug = String(req.params.slug || '').trim().toLowerCase();
+    const db = readDb();
+    const job = (db.jobPostings ?? []).find(
+      (j) => j.slug.toLowerCase() === slug && j.status === 'published'
+    );
+    if (!job) {
+      return res.status(404).json({ error: 'Job posting not found or no longer accepting applications.' });
+    }
+    if (!isJobOpenForApplications(job)) {
+      return res.status(400).json({ error: 'Applications for this position have closed.' });
+    }
+    const check = validateJobApplicationInput(req.body ?? {});
+    if (!check.ok) {
+      return res.status(400).json({ error: check.error });
+    }
+    if (!Array.isArray(db.jobApplications)) db.jobApplications = [];
+    const nowIso = new Date().toISOString();
+    const appRecord: JobApplication = {
+      id: nextId(db.jobApplications),
+      jobId: job.id,
+      jobTitle: job.title,
+      jobSlug: job.slug,
+      branchId: job.branchId,
+      ...check.data,
+      status: 'new',
+      hrNotes: '',
+      appliedAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.jobApplications.unshift(appRecord);
+
+    // Record HR notification email & applicant confirmation in emailLogs
+    const hrEmail = (job.notifyEmail || '').trim() || 'hr@nexgentele.com';
+    const branchIdForLog = job.branchId ?? db.branches[0]?.id ?? 1;
+    db.emailLogs.unshift({
+      id: nextId(db.emailLogs),
+      branchId: branchIdForLog,
+      customerId: null,
+      toEmail: hrEmail,
+      fromAddress: 'careers@nexgentele.com',
+      subject: `New Application: ${job.title} — ${appRecord.fullName}`,
+      template: 'hr_application_received',
+      status: 'queued',
+      createdAt: nowIso,
+    });
+    db.emailLogs.unshift({
+      id: nextId(db.emailLogs),
+      branchId: branchIdForLog,
+      customerId: null,
+      toEmail: appRecord.email,
+      fromAddress: 'careers@nexgentele.com',
+      subject: `Application Received: ${job.title} at NexGen Telecommunication`,
+      template: 'hr_applicant_confirmation',
+      status: 'queued',
+      createdAt: nowIso,
+    });
+    pushNotification(db, {
+      branchId: job.branchId,
+      targetRole: job.branchId ? 'branch-manager' : 'super-admin',
+      title: `New Job Application`,
+      body: `${appRecord.fullName} applied for ${job.title} (${appRecord.city}). CV: ${appRecord.cvFileName}.`,
+      category: 'system',
+      linkView: 'hr',
+    });
+    appendAudit(db, {
+      branchId: job.branchId,
+      actorName: appRecord.fullName,
+      actorRole: 'customer',
+      action: 'JOB_APPLICATION_SUBMITTED',
+      entityType: 'job_application',
+      entityId: appRecord.id,
+      details: `Applied for ${job.title} (${job.slug}) with CV ${appRecord.cvFileName}`,
+    });
+    writeDb(db);
+    res.status(201).json({
+      ok: true,
+      applicationId: appRecord.id,
+      message: `Application submitted for ${job.title}. Our HR team has received your profile and CV.`,
+    });
+  });
+
+  app.get('/api/hr/jobs', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Only Super Admin or Branch Manager can manage HR jobs.' });
+    }
+    const db = readDb();
+    const apps = db.jobApplications ?? [];
+    const counts = new Map<number, number>();
+    for (const a of apps) {
+      counts.set(a.jobId, (counts.get(a.jobId) ?? 0) + 1);
+    }
+    const jobs = (db.jobPostings ?? [])
+      .filter((j) => scope.role === 'super-admin' || j.branchId === null || j.branchId === scope.branchId)
+      .sort((a, b) => b.id - a.id)
+      .map((j) => ({ ...j, applicantCount: counts.get(j.id) ?? 0, isOpen: isJobOpenForApplications(j) }));
+    res.json({ jobs });
+  });
+
+  app.post('/api/hr/jobs', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Only Super Admin or Branch Manager can post jobs.' });
+    }
+    const b = req.body ?? {};
+    const title = String(b.title ?? '').trim().slice(0, 140);
+    const department = String(b.department ?? 'Operations').trim().slice(0, 80);
+    const location = String(b.location ?? '').trim().slice(0, 120);
+    const description = String(b.description ?? '').trim().slice(0, 5000);
+    const requirements = String(b.requirements ?? '').trim().slice(0, 3000);
+    const salaryRange = String(b.salaryRange ?? '').trim().slice(0, 80);
+    const lastDate = String(b.lastDate ?? '').trim().slice(0, 10);
+    const notifyEmail = String(b.notifyEmail ?? 'hr@nexgentele.com').trim().toLowerCase().slice(0, 160);
+    const empRaw = String(b.employmentType ?? 'full-time');
+    const employmentType: JobEmploymentType = ['full-time', 'part-time', 'contract', 'internship'].includes(empRaw)
+      ? (empRaw as JobEmploymentType)
+      : 'full-time';
+    const statusRaw = String(b.status ?? 'published');
+    const status: JobStatus = ['draft', 'published', 'closed'].includes(statusRaw)
+      ? (statusRaw as JobStatus)
+      : 'published';
+
+    if (title.length < 3 || !location || description.length < 10 || !/^\d{4}-\d{2}-\d{2}$/.test(lastDate)) {
+      return res.status(400).json({
+        error: 'Title, location, description (min 10 chars), and valid last date (YYYY-MM-DD) are required.',
+      });
+    }
+    const db = readDb();
+    if (!Array.isArray(db.jobPostings)) db.jobPostings = [];
+    const branchId =
+      scope.role === 'super-admin'
+        ? b.branchId === null || b.branchId === '' || b.branchId === undefined
+          ? null
+          : Number(b.branchId)
+        : scope.branchId;
+    let slug = slugifyJobTitle(title);
+    if (db.jobPostings.some((j) => j.slug === slug)) {
+      slug = slugifyJobTitle(title, crypto.randomBytes(2).toString('hex'));
+    }
+    const nowIso = new Date().toISOString();
+    const job: JobPosting = {
+      id: nextId(db.jobPostings),
+      branchId: branchId && Number.isFinite(branchId) ? branchId : null,
+      slug,
+      title,
+      department,
+      location,
+      employmentType,
+      salaryRange,
+      description,
+      requirements,
+      lastDate,
+      status,
+      notifyEmail,
+      createdByUserId: actor.userId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.jobPostings.unshift(job);
+    appendAudit(db, {
+      branchId: job.branchId,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'JOB_POSTED',
+      entityType: 'job_posting',
+      entityId: job.id,
+      details: `Published job "${job.title}" (${job.slug}), deadline ${job.lastDate}`,
+    });
+    writeDb(db);
+    res.status(201).json({ job });
+  });
+
+  app.patch('/api/hr/jobs/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const id = Number(req.params.id);
+    const db = readDb();
+    const job = (db.jobPostings ?? []).find((j) => j.id === id);
+    if (!job) return res.status(404).json({ error: 'Job posting not found.' });
+    if (scope.role !== 'super-admin' && job.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch managers can only edit their own branch job postings.' });
+    }
+    const b = req.body ?? {};
+    if (b.title !== undefined && String(b.title).trim().length >= 3) job.title = String(b.title).trim().slice(0, 140);
+    if (b.department !== undefined) job.department = String(b.department).trim().slice(0, 80);
+    if (b.location !== undefined) job.location = String(b.location).trim().slice(0, 120);
+    if (b.salaryRange !== undefined) job.salaryRange = String(b.salaryRange).trim().slice(0, 80);
+    if (b.description !== undefined) job.description = String(b.description).trim().slice(0, 5000);
+    if (b.requirements !== undefined) job.requirements = String(b.requirements).trim().slice(0, 3000);
+    if (b.notifyEmail !== undefined) job.notifyEmail = String(b.notifyEmail).trim().toLowerCase().slice(0, 160);
+    if (b.lastDate !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(b.lastDate).trim())) {
+      job.lastDate = String(b.lastDate).trim();
+    }
+    if (['full-time', 'part-time', 'contract', 'internship'].includes(String(b.employmentType))) {
+      job.employmentType = String(b.employmentType) as JobEmploymentType;
+    }
+    if (['draft', 'published', 'closed'].includes(String(b.status))) {
+      job.status = String(b.status) as JobStatus;
+    }
+    job.updatedAt = new Date().toISOString();
+    writeDb(db);
+    res.json({ job });
+  });
+
+  app.delete('/api/hr/jobs/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const id = Number(req.params.id);
+    const db = readDb();
+    const list = db.jobPostings ?? [];
+    const idx = list.findIndex((j) => j.id === id);
+    if (idx < 0) return res.status(404).json({ error: 'Job posting not found.' });
+    if (scope.role !== 'super-admin' && list[idx].branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation.' });
+    }
+    list.splice(idx, 1);
+    db.jobPostings = list;
+    writeDb(db);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/hr/applications', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const jobIdFilter = req.query.jobId ? Number(req.query.jobId) : null;
+    const statusFilter = String(req.query.status || '').trim().toLowerCase();
+    const applications = (db.jobApplications ?? [])
+      .filter((a) => scope.role === 'super-admin' || a.branchId === null || a.branchId === scope.branchId)
+      .filter((a) => (!jobIdFilter || a.jobId === jobIdFilter))
+      .filter((a) => (!statusFilter || statusFilter === 'all' || a.status === statusFilter))
+      .map(({ cvDataUrl, ...rest }) => ({
+        ...rest,
+        hasCv: Boolean(cvDataUrl),
+      }));
+    res.json({ applications });
+  });
+
+  app.get('/api/hr/applications/:id/cv', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const id = Number(req.params.id);
+    const db = readDb();
+    const appRec = (db.jobApplications ?? []).find((a) => a.id === id);
+    if (!appRec || !appRec.cvDataUrl) return res.status(404).json({ error: 'CV file not found.' });
+    if (scope.role !== 'super-admin' && appRec.branchId !== null && appRec.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation.' });
+    }
+    const match = appRec.cvDataUrl.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) return res.status(500).json({ error: 'Stored CV payload is corrupted.' });
+    const buf = Buffer.from(match[2], 'base64');
+    const safeFile = appRec.cvFileName.replace(/[^A-Za-z0-9._-]/g, '_');
+    res.setHeader('Content-Type', appRec.cvMimeType || match[1]);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFile}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(buf);
+  });
+
+  app.patch('/api/hr/applications/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const id = Number(req.params.id);
+    const db = readDb();
+    const appRec = (db.jobApplications ?? []).find((a) => a.id === id);
+    if (!appRec) return res.status(404).json({ error: 'Application not found.' });
+    if (scope.role !== 'super-admin' && appRec.branchId !== null && appRec.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation.' });
+    }
+    const validStatuses: ApplicationStatus[] = ['new', 'shortlisted', 'interview', 'offered', 'hired', 'rejected'];
+    const nextStatus = String(req.body?.status ?? '');
+    if (nextStatus && validStatuses.includes(nextStatus as ApplicationStatus)) {
+      const prev = appRec.status;
+      appRec.status = nextStatus as ApplicationStatus;
+      if (prev !== appRec.status) {
+        db.emailLogs.unshift({
+          id: nextId(db.emailLogs),
+          branchId: appRec.branchId ?? db.branches[0]?.id ?? 1,
+          customerId: null,
+          toEmail: appRec.email,
+          fromAddress: 'careers@nexgentele.com',
+          subject: `Application Update: ${appRec.jobTitle} — Status: ${appRec.status.toUpperCase()}`,
+          template: 'hr_status_update',
+          status: 'queued',
+          createdAt: new Date().toISOString(),
+        });
+      }
+    }
+    if (req.body?.hrNotes !== undefined) {
+      appRec.hrNotes = String(req.body.hrNotes).trim().slice(0, 2000);
+    }
+    appRec.updatedAt = new Date().toISOString();
+    writeDb(db);
+    const { cvDataUrl, ...safeOut } = appRec;
+    res.json({ application: { ...safeOut, hasCv: Boolean(cvDataUrl) } });
+  });
+
+  app.delete('/api/hr/applications/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const id = Number(req.params.id);
+    const db = readDb();
+    const list = db.jobApplications ?? [];
+    const idx = list.findIndex((a) => a.id === id);
+    if (idx < 0) return res.status(404).json({ error: 'Application not found.' });
+    if (scope.role !== 'super-admin' && list[idx].branchId !== null && list[idx].branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation.' });
+    }
+    list.splice(idx, 1);
+    db.jobApplications = list;
+    writeDb(db);
+    res.json({ ok: true });
+  });
+
   const httpServer = http.createServer(app);
 
   // Dev Vite middleware or Prod static assets
@@ -6421,8 +6827,30 @@ async function startServer() {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.get('*', (req, res) => {
+      const indexFile = path.join(distDir, 'index.html');
+      const jobMatch = req.path.match(/^\/careers\/([A-Za-z0-9_-]+)\/?$/i);
+      if (jobMatch && fs.existsSync(indexFile)) {
+        const db = readDb();
+        const job = (db.jobPostings ?? []).find(
+          (j) => j.slug.toLowerCase() === jobMatch[1].toLowerCase() && j.status === 'published'
+        );
+        if (job) {
+          const title = escapeHtmlMeta(`${job.title} — Careers at NexGen Telecommunication`);
+          const desc = escapeHtmlMeta(
+            `${job.location} · ${job.employmentType} · Last date: ${job.lastDate}. ${job.description.slice(0, 140)}`
+          );
+          let html = fs.readFileSync(indexFile, 'utf8');
+          html = html
+            .replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`)
+            .replace(/(<meta[^>]+property="og:title"[^>]+content=")[^"]*(")/i, `$1${title}$2`)
+            .replace(/(<meta[^>]+property="og:description"[^>]+content=")[^"]*(")/i, `$1${desc}$2`)
+            .replace(/(<meta[^>]+name="description"[^>]+content=")[^"]*(")/i, `$1${desc}$2`);
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          return res.send(html);
+        }
+      }
+      res.sendFile(indexFile);
     });
   }
 

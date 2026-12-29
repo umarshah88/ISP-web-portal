@@ -66,9 +66,12 @@ import { NewsTickerBar } from './components/NewsTickerBar';
 import { NewsManagerView } from './components/NewsManagerView';
 import { NotificationCenter } from './components/NotificationCenter';
 import { SystemOpsView } from './components/SystemOpsView';
+import { HrCareersAdminView } from './components/HrCareersAdminView';
 import {
+  getCareerJobPath,
   getDedicatedBranchPath,
   getPublicPagePath,
+  parseCareerJobSlug,
   parseDedicatedBranchCode,
   parsePublicPageFromPath,
   type PublicPageSlug,
@@ -90,6 +93,7 @@ interface RouteTarget {
   entry: PortalEntryType;
   branchCode: string;
   dedicatedBranchCode?: string | null;
+  careerJobSlug?: string | null;
 }
 
 interface NavItem {
@@ -133,6 +137,12 @@ const NAV_ITEMS: NavItem[] = [
     id: 'news',
     label: 'News & Alerts',
     icon: Megaphone,
+    managerOrAdminOnly: true,
+  },
+  {
+    id: 'hr',
+    label: 'HR & Careers',
+    icon: Briefcase,
     managerOrAdminOnly: true,
   },
   {
@@ -233,6 +243,18 @@ function parseRouteFromUrl(): RouteTarget {
       dedicatedBranchCode,
     };
   }
+  const careerJobSlug = parseCareerJobSlug(path);
+  if (careerJobSlug) {
+    return {
+      surface: 'public',
+      publicPage: 'careers',
+      portal: 'super-admin',
+      entry: 'admin',
+      branchCode: 'MAIN',
+      dedicatedBranchCode: null,
+      careerJobSlug,
+    };
+  }
   return {
     surface: 'public',
     publicPage: parsePublicPageFromPath(path),
@@ -240,6 +262,7 @@ function parseRouteFromUrl(): RouteTarget {
     entry: 'admin',
     branchCode: 'MAIN',
     dedicatedBranchCode: null,
+    careerJobSlug: null,
   };
 }
 
@@ -247,6 +270,9 @@ function buildRoutePath(target: RouteTarget): string {
   if (target.surface === 'install') return '/install';
   if (target.surface === 'public') {
     if (target.dedicatedBranchCode) return getDedicatedBranchPath(target.dedicatedBranchCode);
+    if (target.publicPage === 'careers' && target.careerJobSlug) {
+      return getCareerJobPath(target.careerJobSlug);
+    }
     return getPublicPagePath(target.publicPage);
   }
   if (target.entry === 'admin' || target.portal === 'super-admin') return '/admin';
@@ -548,6 +574,18 @@ export default function App() {
           packages={siteData.publicPackages}
           coverageAreas={siteData.publicCoverageAreas}
           externalRegPreselect={externalRegPreselect}
+          initialJobSlug={route.careerJobSlug}
+          onSelectJobSlug={(slug) =>
+            navigateTo({
+              surface: 'public',
+              publicPage: 'careers',
+              portal: 'super-admin',
+              entry: 'admin',
+              branchCode: 'MAIN',
+              dedicatedBranchCode: null,
+              careerJobSlug: slug,
+            })
+          }
           onNavigatePage={(slug) =>
             navigateTo({
               surface: 'public',
@@ -556,6 +594,7 @@ export default function App() {
               entry: 'admin',
               branchCode: 'MAIN',
               dedicatedBranchCode: null,
+              careerJobSlug: null,
             })
           }
           onSelectBranchPage={(code) =>
@@ -1135,6 +1174,13 @@ export default function App() {
                     activeUser={effectiveUser}
                     branches={data.branches}
                     onRefresh={fetchBootstrap}
+                  />
+                )}
+              {currentNav?.id === 'hr' &&
+                (effectiveRole === 'super-admin' || effectiveRole === 'branch-manager') && (
+                  <HrCareersAdminView
+                    activeUser={effectiveUser}
+                    branches={data.branches}
                   />
                 )}
               {currentNav?.id === 'cms' && effectiveRole === 'super-admin' && (

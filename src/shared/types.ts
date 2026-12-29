@@ -949,6 +949,75 @@ export interface PortalNotification {
   createdAt: string;
 }
 
+export type JobEmploymentType = 'full-time' | 'part-time' | 'contract' | 'internship';
+export type JobStatus = 'draft' | 'published' | 'closed';
+export type ApplicationStatus =
+  | 'new'
+  | 'shortlisted'
+  | 'interview'
+  | 'offered'
+  | 'hired'
+  | 'rejected';
+
+export interface JobEducationEntry {
+  degree: string;
+  institution: string;
+  passingYear: string;
+  grade: string;
+}
+
+export interface JobExperienceEntry {
+  company: string;
+  role: string;
+  duration: string;
+  summary: string;
+}
+
+export interface JobPosting {
+  id: number;
+  branchId: number | null;
+  slug: string;
+  title: string;
+  department: string;
+  location: string;
+  employmentType: JobEmploymentType;
+  salaryRange: string;
+  description: string;
+  requirements: string;
+  lastDate: string;
+  status: JobStatus;
+  notifyEmail?: string;
+  createdByUserId: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobApplication {
+  id: number;
+  jobId: number;
+  jobTitle: string;
+  jobSlug: string;
+  branchId: number | null;
+  fullName: string;
+  fatherName: string;
+  email: string;
+  phone: string;
+  cnic: string;
+  city: string;
+  address: string;
+  expectedSalary: string;
+  coverLetter: string;
+  education: JobEducationEntry[];
+  experience: JobExperienceEntry[];
+  cvFileName: string;
+  cvMimeType: string;
+  cvDataUrl: string;
+  status: ApplicationStatus;
+  hrNotes: string;
+  appliedAt: string;
+  updatedAt: string;
+}
+
 export interface AppDatabase {
   branches: Branch[];
   users: User[];
@@ -973,6 +1042,8 @@ export interface AppDatabase {
   paymentRecords?: PaymentRecord[];
   newsAnnouncements?: NewsAnnouncement[];
   portalNotifications?: PortalNotification[];
+  jobPostings?: JobPosting[];
+  jobApplications?: JobApplication[];
   siteCms?: SiteCmsConfig;
   cmsRevisions?: SiteCmsRevision[];
 }

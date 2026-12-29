@@ -148,49 +148,57 @@ export const CmsRevisionsTab: React.FC<CmsRevisionsTabProps> = ({
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {revisions.map((rev, idx) => (
+            {(Array.isArray(revisions) ? revisions : []).map((rev, idx) => {
+              const changedSections = Array.isArray(rev.changedSections) ? rev.changedSections : [];
+              const parsedDate = rev.createdAt ? new Date(rev.createdAt) : null;
+              const dateLabel =
+                parsedDate && !Number.isNaN(parsedDate.getTime())
+                  ? parsedDate.toLocaleString()
+                  : String(rev.createdAt || 'Recently');
+              const isRestore = Boolean(rev.isRestorePoint);
+              return (
               <div
-                key={rev.id}
+                key={rev.id ?? `${rev.version}-${idx}`}
                 className="px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/60"
               >
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span
                       className={`font-mono text-[11px] font-bold px-2 py-0.5 rounded ${
-                        idx === 0 && !rev.isRestorePoint
+                        idx === 0 && !isRestore
                           ? 'bg-emerald-100 text-emerald-900 border border-emerald-200'
-                          : rev.isRestorePoint
+                          : isRestore
                             ? 'bg-slate-100 text-slate-700 border border-slate-300'
                             : 'bg-slate-900 text-amber-300'
                       }`}
                     >
-                      v{rev.version}
+                      v{rev.version || '1.0.0'}
                     </span>
-                    {idx === 0 && !rev.isRestorePoint && (
+                    {idx === 0 && !isRestore && (
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
                         Current
                       </span>
                     )}
-                    {rev.isRestorePoint && (
+                    {isRestore && (
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                         Safety Backup
                       </span>
                     )}
                     <span className="text-xs font-semibold text-slate-900 truncate">
-                      {rev.releaseNote}
+                      {rev.releaseNote || 'CMS update'}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
                     <span className="inline-flex items-center gap-1">
                       <Clock className="w-3 h-3" />
-                      {new Date(rev.createdAt).toLocaleString()}
+                      {dateLabel}
                     </span>
-                    <span>By {rev.authorName}</span>
-                    <span>{rev.moduleCount} custom modules</span>
+                    <span>By {rev.authorName || 'Super Admin'}</span>
+                    <span>{Number(rev.moduleCount ?? 0)} custom modules</span>
                   </div>
-                  {rev.changedSections.length > 0 && (
+                  {changedSections.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {rev.changedSections.map((sec) => (
+                      {changedSections.map((sec) => (
                         <span
                           key={sec}
                           className="text-[10px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200"
@@ -202,18 +210,19 @@ export const CmsRevisionsTab: React.FC<CmsRevisionsTabProps> = ({
                   )}
                 </div>
 
-                {!(idx === 0 && !rev.isRestorePoint) && (
+                {!(idx === 0 && !isRestore) && (
                   <button
                     type="button"
                     disabled={saving}
                     onClick={() => setConfirmRestore(rev)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-300 text-slate-800 rounded-lg hover:bg-slate-900 hover:text-white hover:border-slate-900 transition-colors cursor-pointer shrink-0 disabled:opacity-50 self-start md:self-center"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" /> Restore v{rev.version}
+                    <RotateCcw className="w-3.5 h-3.5" /> Restore v{rev.version || '1.0.0'}
                   </button>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

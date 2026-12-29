@@ -66,6 +66,16 @@ export function getDedicatedBranchPath(branchCode: string): string {
   return `/branches/${encodeURIComponent(branchCode.trim().toLowerCase())}`;
 }
 
+export function parseCareerJobSlug(pathname: string): string | null {
+  const normalized = pathname.replace(/\/+$/, '');
+  const match = normalized.match(/^\/careers\/([A-Za-z0-9_-]+)$/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+export function getCareerJobPath(slug: string): string {
+  return `/careers/${encodeURIComponent(slug.trim().toLowerCase())}`;
+}
+
 export interface CityCoverageSummary {
   city: string;
   branchId: number | null;

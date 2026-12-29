@@ -62,5 +62,11 @@ RewriteRule ^ index.php [L]
   <FilesMatch "\.(css|js|png|jpg|jpeg|webp|svg|woff2)$">
     Header set Cache-Control "public, max-age=2592000, immutable"
   </FilesMatch>
+  # Critical: Never cache Service Worker, Workbox, manifest, or HTML so FTP updates load right away
+  <FilesMatch "^(sw\.js|registerSW\.js|workbox-.*\.js|manifest\.webmanifest|index\.html|index\.php)$">
+    Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+  </FilesMatch>
 </IfModule>
 

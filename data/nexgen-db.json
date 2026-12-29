@@ -1440,6 +1440,17 @@
   ],
   "auditLogs": [
     {
+      "id": 7,
+      "branchId": null,
+      "actorName": "Tariq Mahmood",
+      "actorRole": "super-admin",
+      "action": "PORTAL_LOGIN",
+      "entityType": "portal",
+      "entityId": "super-admin",
+      "details": "Authenticated via /admin into super-admin portal",
+      "createdAt": "2026-12-29T08:18:32.269Z"
+    },
+    {
       "id": 6,
       "branchId": 2,
       "actorName": "Hamza Nawaz",
@@ -3104,5 +3115,44 @@
         }
       }
     }
-  ]
+  ],
+  "jobPostings": [
+    {
+      "id": 1,
+      "branchId": 1,
+      "slug": "ftth-network-engineer-noc",
+      "title": "FTTH Network Engineer (NOC)",
+      "department": "Network Operations",
+      "location": "Sargodha",
+      "employmentType": "full-time",
+      "salaryRange": "PKR 65,000 – 110,000",
+      "description": "Manage GPON OLT provisioning, MikroTik/Cisco PPPoE concentrators, VLAN routing, and 24/7 backbone uptime monitoring for NexGen Telecommunication.",
+      "requirements": "BSCS / BS Telecom / Electrical Engineering (or equivalent experience). Hands-on MikroTik RouterOS, BGP/OSPF, GPON OLT, and fiber splicing fundamentals.",
+      "lastDate": "2027-01-28",
+      "status": "published",
+      "notifyEmail": "hr@nexgentele.com",
+      "createdByUserId": 1,
+      "createdAt": "2026-12-29T08:24:03.011Z",
+      "updatedAt": "2026-12-29T08:24:03.011Z"
+    },
+    {
+      "id": 2,
+      "branchId": null,
+      "slug": "field-sales-fiber-executive",
+      "title": "Field Sales & Fiber Growth Executive",
+      "department": "Sales & Marketing",
+      "location": "All Active Branches",
+      "employmentType": "full-time",
+      "salaryRange": "PKR 45,000 + Commission",
+      "description": "Drive residential FTTH and corporate DIA fiber subscriptions across assigned coverage zones, onboard new customers via NCR + GPS form, and coordinate installation schedules.",
+      "requirements": "Intermediate / Bachelor degree with strong communication skills, smartphone proficiency, and local area familiarity. Own motorbike preferred.",
+      "lastDate": "2027-01-28",
+      "status": "published",
+      "notifyEmail": "hr@nexgentele.com",
+      "createdByUserId": 1,
+      "createdAt": "2026-12-29T08:24:03.011Z",
+      "updatedAt": "2026-12-29T08:24:03.011Z"
+    }
+  ],
+  "jobApplications": []
 }

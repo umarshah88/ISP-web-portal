@@ -135,6 +135,57 @@ function ensureDbFile(): AppDatabase {
         }
       }
     }
+    if (!Array.isArray(parsed.jobPostings)) {
+      const deadline = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+      const nowIso = new Date().toISOString();
+      parsed.jobPostings = [
+        {
+          id: 1,
+          branchId: parsed.branches[0]?.id ?? 1,
+          slug: 'ftth-network-engineer-noc',
+          title: 'FTTH Network Engineer (NOC)',
+          department: 'Network Operations',
+          location: parsed.branches[0]?.city || 'Sargodha',
+          employmentType: 'full-time',
+          salaryRange: 'PKR 65,000 – 110,000',
+          description:
+            'Manage GPON OLT provisioning, MikroTik/Cisco PPPoE concentrators, VLAN routing, and 24/7 backbone uptime monitoring for NexGen Telecommunication.',
+          requirements:
+            'BSCS / BS Telecom / Electrical Engineering (or equivalent experience). Hands-on MikroTik RouterOS, BGP/OSPF, GPON OLT, and fiber splicing fundamentals.',
+          lastDate: deadline,
+          status: 'published',
+          notifyEmail: 'hr@nexgentele.com',
+          createdByUserId: 1,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          id: 2,
+          branchId: null,
+          slug: 'field-sales-fiber-executive',
+          title: 'Field Sales & Fiber Growth Executive',
+          department: 'Sales & Marketing',
+          location: 'All Active Branches',
+          employmentType: 'full-time',
+          salaryRange: 'PKR 45,000 + Commission',
+          description:
+            'Drive residential FTTH and corporate DIA fiber subscriptions across assigned coverage zones, onboard new customers via NCR + GPS form, and coordinate installation schedules.',
+          requirements:
+            'Intermediate / Bachelor degree with strong communication skills, smartphone proficiency, and local area familiarity. Own motorbike preferred.',
+          lastDate: deadline,
+          status: 'published',
+          notifyEmail: 'hr@nexgentele.com',
+          createdByUserId: 1,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ];
+      mutated = true;
+    }
+    if (!Array.isArray(parsed.jobApplications)) {
+      parsed.jobApplications = [];
+      mutated = true;
+    }
     if (mutated) {
       fs.writeFileSync(DB_PATH, JSON.stringify(parsed, null, 2), 'utf-8');
     }

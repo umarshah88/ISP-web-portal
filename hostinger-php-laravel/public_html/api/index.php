@@ -277,6 +277,8 @@ function ensureSchemaUpgrades(PDO $pdo): void {
         $pdo->exec("CREATE TABLE IF NOT EXISTS `payment_records` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NOT NULL, `customer_id` BIGINT UNSIGNED NOT NULL, `invoice_id` BIGINT UNSIGNED NULL, `invoice_number` VARCHAR(80) NULL, `package_change_id` BIGINT UNSIGNED NULL, `purpose` ENUM('invoice','package_upgrade','package_downgrade_credit','manual') NOT NULL DEFAULT 'invoice', `amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00, `method` VARCHAR(32) NOT NULL DEFAULT 'easypaisa', `account_identifier` VARCHAR(120) NULL, `transaction_ref` VARCHAR(120) NOT NULL, `status` ENUM('completed','pending_mpin','failed','credited') NOT NULL DEFAULT 'completed', `notes` TEXT NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_pay_branch` (`branch_id`), KEY `idx_pay_customer` (`customer_id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS `news_announcements` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NULL, `title` VARCHAR(160) NOT NULL, `message` TEXT NOT NULL, `audience` ENUM('all','managers','staff','customers','staff_and_customers') NOT NULL DEFAULT 'all', `severity` ENUM('info','update','alert','maintenance') NOT NULL DEFAULT 'info', `created_by_user_id` BIGINT UNSIGNED NOT NULL, `created_by_name` VARCHAR(160) NOT NULL, `created_by_role` VARCHAR(40) NOT NULL, `is_active` TINYINT(1) NOT NULL DEFAULT 1, `expires_at` DATETIME NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_news_branch` (`branch_id`), KEY `idx_news_audience` (`audience`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS `portal_notifications` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NULL, `target_user_id` BIGINT UNSIGNED NULL, `target_customer_id` BIGINT UNSIGNED NULL, `target_role` ENUM('all','super-admin','branch-manager','staff','customer') NOT NULL DEFAULT 'all', `title` VARCHAR(160) NOT NULL, `body` TEXT NOT NULL, `category` VARCHAR(32) NOT NULL DEFAULT 'system', `link_view` VARCHAR(64) NULL, `read_by_json` JSON NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_notif_branch` (`branch_id`), KEY `idx_notif_role` (`target_role`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `job_postings` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NULL, `slug` VARCHAR(140) NOT NULL, `title` VARCHAR(160) NOT NULL, `department` VARCHAR(80) NOT NULL DEFAULT 'Operations', `location` VARCHAR(120) NOT NULL, `employment_type` ENUM('full-time','part-time','contract','internship') NOT NULL DEFAULT 'full-time', `salary_range` VARCHAR(80) NOT NULL DEFAULT '', `description` TEXT NOT NULL, `requirements` TEXT NOT NULL, `last_date` DATE NOT NULL, `status` ENUM('draft','published','closed') NOT NULL DEFAULT 'published', `notify_email` VARCHAR(160) NOT NULL DEFAULT 'hr@nexgentele.com', `created_by_user_id` BIGINT UNSIGNED NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (`id`), UNIQUE KEY `uniq_job_slug` (`slug`), KEY `idx_job_branch` (`branch_id`), KEY `idx_job_status_date` (`status`, `last_date`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `job_applications` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `job_id` BIGINT UNSIGNED NOT NULL, `job_title` VARCHAR(160) NOT NULL, `job_slug` VARCHAR(140) NOT NULL, `branch_id` BIGINT UNSIGNED NULL, `full_name` VARCHAR(140) NOT NULL, `father_name` VARCHAR(140) NOT NULL DEFAULT '', `email` VARCHAR(160) NOT NULL, `phone` VARCHAR(40) NOT NULL, `cnic` VARCHAR(25) NOT NULL DEFAULT '', `city` VARCHAR(80) NOT NULL, `address` VARCHAR(300) NOT NULL DEFAULT '', `expected_salary` VARCHAR(60) NOT NULL DEFAULT '', `cover_letter` TEXT NOT NULL, `education_json` JSON NOT NULL, `experience_json` JSON NOT NULL, `cv_file_name` VARCHAR(140) NOT NULL, `cv_mime_type` VARCHAR(120) NOT NULL, `cv_data_url` LONGTEXT NOT NULL, `status` ENUM('new','shortlisted','interview','offered','hired','rejected') NOT NULL DEFAULT 'new', `hr_notes` TEXT NOT NULL, `applied_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_app_job` (`job_id`), KEY `idx_app_branch` (`branch_id`), KEY `idx_app_status` (`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     } catch (Throwable $e) {
         // Ignore if table creation is restricted
     }
@@ -1479,6 +1481,34 @@ if (preg_match('#^/complaints/(\d+)/messages$#', $route, $m) && $method === 'POS
 }
 
 // ---------- CMS & REVISIONS ----------
+function fetchCmsRevisionsPhp(PDO $pdo): array {
+    try {
+        $rows = $pdo->query('SELECT id, version, release_note AS releaseNote, changed_sections_json, module_count AS moduleCount, author_name AS authorName, author_role AS authorRole, is_restore_point AS isRestorePoint, created_at AS createdAt FROM cms_revisions ORDER BY id DESC LIMIT 40')->fetchAll();
+    } catch (Throwable) {
+        $rows = $pdo->query('SELECT id, version, release_note AS releaseNote, module_count AS moduleCount, author_name AS authorName, author_role AS authorRole, created_at AS createdAt FROM cms_revisions ORDER BY id DESC LIMIT 40')->fetchAll();
+    }
+    $out = [];
+    foreach ($rows as $r) {
+        $sec = [];
+        if (isset($r['changed_sections_json']) && $r['changed_sections_json'] !== null && $r['changed_sections_json'] !== '') {
+            $decoded = json_decode((string) $r['changed_sections_json'], true);
+            if (is_array($decoded)) $sec = array_values(array_map('strval', $decoded));
+        }
+        $out[] = [
+            'id' => (int) ($r['id'] ?? 0),
+            'version' => (string) ($r['version'] ?? '1.0.0'),
+            'releaseNote' => (string) ($r['releaseNote'] ?? 'CMS update'),
+            'changedSections' => $sec,
+            'moduleCount' => (int) ($r['moduleCount'] ?? 0),
+            'authorName' => (string) ($r['authorName'] ?? 'Super Admin'),
+            'authorRole' => (string) ($r['authorRole'] ?? 'super-admin'),
+            'isRestorePoint' => !empty($r['isRestorePoint']),
+            'createdAt' => (string) ($r['createdAt'] ?? gmdate('c')),
+        ];
+    }
+    return $out;
+}
+
 if ($route === '/cms' && $method === 'PUT') {
     $actor = requireAuth($pdo);
     if ($actor['role'] !== 'super-admin') respond(['error' => 'Super Admin access required.'], 403);
@@ -1486,22 +1516,29 @@ if ($route === '/cms' && $method === 'PUT') {
     $cms = $body['siteCms'] ?? $body;
     $version = trim((string) ($cms['meta']['version'] ?? '1.0.0'));
     $note = trim((string) ($body['releaseNote'] ?? 'Updated website content'));
+    $changedSections = is_array($body['changedSections'] ?? null) ? array_values(array_map('strval', $body['changedSections'])) : ['Website Content'];
     $json = json_encode($cms, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $secJson = json_encode($changedSections, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     $pdo->prepare(
         'INSERT INTO site_cms (id, version, cms_json, updated_by) VALUES (1, ?, ?, ?) ON DUPLICATE KEY UPDATE version = VALUES(version), cms_json = VALUES(cms_json), updated_by = VALUES(updated_by)'
     )->execute([$version, $json, $actor['name']]);
-    $pdo->prepare(
-        'INSERT INTO cms_revisions (version, release_note, module_count, author_name, author_role, snapshot_json) VALUES (?, ?, ?, ?, ?, ?)'
-    )->execute([$version, $note, count($cms['customModules'] ?? []), $actor['name'], $actor['role'], $json]);
+    try {
+        $pdo->prepare(
+            'INSERT INTO cms_revisions (version, release_note, changed_sections_json, module_count, author_name, author_role, is_restore_point, snapshot_json) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
+        )->execute([$version, $note, $secJson, count($cms['customModules'] ?? []), $actor['name'], $actor['role'], $json]);
+    } catch (Throwable) {
+        $pdo->prepare(
+            'INSERT INTO cms_revisions (version, release_note, module_count, author_name, author_role, snapshot_json) VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([$version, $note, count($cms['customModules'] ?? []), $actor['name'], $actor['role'], $json]);
+    }
     auditLog($pdo, null, $actor['name'], $actor['role'], 'UPDATE_CMS', 'site_cms', '1', $note);
-    respond(['siteCms' => $cms]);
+    respond(['siteCms' => $cms, 'revisions' => fetchCmsRevisionsPhp($pdo)]);
 }
 
 if ($route === '/cms/revisions' && $method === 'GET') {
     $actor = requireAuth($pdo);
     if ($actor['role'] !== 'super-admin') respond(['error' => 'Super Admin access required.'], 403);
-    $rows = $pdo->query('SELECT id, version, release_note AS releaseNote, module_count AS moduleCount, author_name AS authorName, author_role AS authorRole, created_at AS createdAt FROM cms_revisions ORDER BY id DESC LIMIT 40')->fetchAll();
-    respond(['revisions' => $rows]);
+    respond(['revisions' => fetchCmsRevisionsPhp($pdo)]);
 }
 
 if (preg_match('#^/cms/revisions/(\d+)/restore$#', $route, $m) && $method === 'POST') {
@@ -1511,9 +1548,47 @@ if (preg_match('#^/cms/revisions/(\d+)/restore$#', $route, $m) && $method === 'P
     $stmt->execute([(int) $m[1]]);
     $rev = $stmt->fetch();
     if (!$rev) respond(['error' => 'Revision not found.'], 404);
+    // Save safety backup of current live CMS first
+    $curr = $pdo->query('SELECT version, cms_json FROM site_cms WHERE id = 1 LIMIT 1')->fetch();
+    if ($curr && !empty($curr['cms_json'])) {
+        $currDecoded = json_decode((string) $curr['cms_json'], true);
+        try {
+            $pdo->prepare(
+                'INSERT INTO cms_revisions (version, release_note, changed_sections_json, module_count, author_name, author_role, is_restore_point, snapshot_json) VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
+            )->execute([(string) $curr['version'], 'Auto safety backup before restore to v' . $rev['version'], '["Safety Backup"]', is_array($currDecoded) ? count($currDecoded['customModules'] ?? []) : 0, $actor['name'], $actor['role'], (string) $curr['cms_json']]);
+        } catch (Throwable) {
+            // older schema fallback
+        }
+    }
+    $restoredCms = json_decode((string) $rev['snapshot_json'], true);
     $pdo->prepare('INSERT INTO site_cms (id, version, cms_json, updated_by) VALUES (1, ?, ?, ?) ON DUPLICATE KEY UPDATE version = VALUES(version), cms_json = VALUES(cms_json), updated_by = VALUES(updated_by)')
         ->execute([$rev['version'], $rev['snapshot_json'], $actor['name']]);
-    respond(['siteCms' => json_decode((string) $rev['snapshot_json'], true)]);
+    auditLog($pdo, null, $actor['name'], $actor['role'], 'RESTORE_CMS_REVISION', 'site_cms', (string) $rev['id'], 'Restored CMS v' . $rev['version']);
+    respond(['siteCms' => $restoredCms, 'revisions' => fetchCmsRevisionsPhp($pdo)]);
+}
+
+if ($route === '/cms/reset' && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if ($actor['role'] !== 'super-admin') respond(['error' => 'Only Central HQ Super Admin can reset website CMS content.'], 403);
+    $curr = $pdo->query('SELECT version, cms_json FROM site_cms WHERE id = 1 LIMIT 1')->fetch();
+    if ($curr && !empty($curr['cms_json'])) {
+        $currDecoded = json_decode((string) $curr['cms_json'], true);
+        try {
+            $pdo->prepare(
+                'INSERT INTO cms_revisions (version, release_note, changed_sections_json, module_count, author_name, author_role, is_restore_point, snapshot_json) VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
+            )->execute([(string) $curr['version'], 'Auto-backup before Reset to Defaults', '["Pre-Reset Backup"]', is_array($currDecoded) ? count($currDecoded['customModules'] ?? []) : 0, $actor['name'], $actor['role'], (string) $curr['cms_json']]);
+        } catch (Throwable) {
+            // older schema fallback
+        }
+    }
+    $firstRev = $pdo->query('SELECT version, snapshot_json FROM cms_revisions ORDER BY id ASC LIMIT 1')->fetch();
+    $targetJson = ($firstRev && !empty($firstRev['snapshot_json'])) ? (string) $firstRev['snapshot_json'] : (string) ($curr['cms_json'] ?? '{}');
+    $targetVer = ($firstRev && !empty($firstRev['version'])) ? (string) $firstRev['version'] : '1.0.0';
+    $pdo->prepare('INSERT INTO site_cms (id, version, cms_json, updated_by) VALUES (1, ?, ?, ?) ON DUPLICATE KEY UPDATE version = VALUES(version), cms_json = VALUES(cms_json), updated_by = VALUES(updated_by)')
+        ->execute([$targetVer, $targetJson, $actor['name']]);
+    $decoded = json_decode($targetJson, true);
+    auditLog($pdo, null, $actor['name'], $actor['role'], 'RESET_CMS', 'site_cms', '1', 'Reset CMS to baseline v' . $targetVer);
+    respond(['siteCms' => is_array($decoded) ? $decoded : new stdClass(), 'revisions' => fetchCmsRevisionsPhp($pdo)]);
 }
 
 // ---------- USERS & STAFF CRUD (with maintenance-staff) ----------
@@ -3521,6 +3596,443 @@ if (str_starts_with($route, '/admin/system/')) {
     }
 
     respond(['error' => 'Unknown system ops endpoint.'], 404);
+}
+
+// ---------- CAREERS & HR JOB BOARD + APPLICANT TRACKING ----------
+function nexgenSlugifyJob(string $title, string $suffix = ''): string {
+    $base = strtolower(trim($title));
+    $base = (string) preg_replace('/[^a-z0-9]+/', '-', $base);
+    $base = trim($base, '-');
+    $base = substr($base, 0, 64);
+    if ($base === '') $base = 'career-opening';
+    if ($suffix !== '') {
+        $suf = strtolower((string) preg_replace('/[^a-z0-9]+/', '', $suffix));
+        if ($suf !== '') return $base . '-' . $suf;
+    }
+    return $base;
+}
+
+function nexgenIsJobOpenPhp(array $row): bool {
+    if (($row['status'] ?? '') !== 'published') return false;
+    $last = substr((string) ($row['last_date'] ?? ''), 0, 10);
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $last)) return true;
+    return $last >= gmdate('Y-m-d');
+}
+
+function nexgenMapJobPublic(array $r): array {
+    return [
+        'id' => (int) $r['id'],
+        'branchId' => $r['branch_id'] !== null ? (int) $r['branch_id'] : null,
+        'branchName' => !empty($r['branch_name']) ? (string) $r['branch_name'] : 'Central HQ / All Branches',
+        'slug' => (string) $r['slug'],
+        'title' => (string) $r['title'],
+        'department' => (string) $r['department'],
+        'location' => (string) $r['location'],
+        'employmentType' => (string) $r['employment_type'],
+        'salaryRange' => (string) ($r['salary_range'] ?? ''),
+        'description' => (string) $r['description'],
+        'requirements' => (string) ($r['requirements'] ?? ''),
+        'lastDate' => substr((string) $r['last_date'], 0, 10),
+        'status' => (string) $r['status'],
+        'isOpen' => nexgenIsJobOpenPhp($r),
+        'createdAt' => (string) $r['created_at'],
+    ];
+}
+
+function nexgenMapJobAdmin(array $r): array {
+    $out = nexgenMapJobPublic($r);
+    $out['notifyEmail'] = (string) ($r['notify_email'] ?? 'hr@nexgentele.com');
+    $out['createdByUserId'] = $r['created_by_user_id'] !== null ? (int) $r['created_by_user_id'] : 0;
+    $out['updatedAt'] = (string) ($r['updated_at'] ?? $r['created_at']);
+    $out['applicantCount'] = isset($r['applicant_count']) ? (int) $r['applicant_count'] : 0;
+    return $out;
+}
+
+function nexgenMapApplicationPhp(array $r): array {
+    $edu = json_decode((string) ($r['education_json'] ?? '[]'), true);
+    $exp = json_decode((string) ($r['experience_json'] ?? '[]'), true);
+    return [
+        'id' => (int) $r['id'],
+        'jobId' => (int) $r['job_id'],
+        'jobTitle' => (string) $r['job_title'],
+        'jobSlug' => (string) $r['job_slug'],
+        'branchId' => $r['branch_id'] !== null ? (int) $r['branch_id'] : null,
+        'fullName' => (string) $r['full_name'],
+        'fatherName' => (string) ($r['father_name'] ?? ''),
+        'email' => (string) $r['email'],
+        'phone' => (string) $r['phone'],
+        'cnic' => (string) ($r['cnic'] ?? ''),
+        'city' => (string) $r['city'],
+        'address' => (string) ($r['address'] ?? ''),
+        'expectedSalary' => (string) ($r['expected_salary'] ?? ''),
+        'coverLetter' => (string) ($r['cover_letter'] ?? ''),
+        'education' => is_array($edu) ? $edu : [],
+        'experience' => is_array($exp) ? $exp : [],
+        'cvFileName' => (string) ($r['cv_file_name'] ?? ''),
+        'cvMimeType' => (string) ($r['cv_mime_type'] ?? ''),
+        'hasCv' => !empty($r['has_cv']) || !empty($r['cv_file_name']),
+        'status' => (string) $r['status'],
+        'hrNotes' => (string) ($r['hr_notes'] ?? ''),
+        'appliedAt' => (string) $r['applied_at'],
+        'updatedAt' => (string) ($r['updated_at'] ?? $r['applied_at']),
+    ];
+}
+
+function nexgenValidateCvPhp(string $rawName, string $declaredMime, string $dataUrl): array {
+    $allowedExt = ['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg'];
+    $allowedMime = [
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'image/png',
+        'image/jpeg',
+    ];
+    $safeName = substr((string) preg_replace('/[^A-Za-z0-9._ -]/', '_', trim($rawName)), 0, 120);
+    if ($safeName === '') return ['ok' => false, 'error' => 'Please attach your CV file (PDF, DOC, DOCX, PNG, or JPG).'];
+    $ext = str_contains($safeName, '.') ? strtolower((string) pathinfo($safeName, PATHINFO_EXTENSION)) : '';
+    if (!in_array($ext, $allowedExt, true)) {
+        return ['ok' => false, 'error' => 'CV must be PDF, DOC, DOCX, PNG, or JPG (HTML/SVG/executables are blocked).'];
+    }
+    if (!preg_match('#^data:([A-Za-z0-9.+\/-]+);base64,([A-Za-z0-9+/=\s]+)$#', trim($dataUrl), $m)) {
+        return ['ok' => false, 'error' => 'Invalid CV file payload. Please re-select your CV file.'];
+    }
+    $detectedMime = strtolower($m[1]);
+    if (!in_array($detectedMime, $allowedMime, true)) {
+        return ['ok' => false, 'error' => 'Unsupported CV MIME type. Use PDF, DOC, DOCX, PNG, or JPG.'];
+    }
+    $cleanB64 = (string) preg_replace('/\s+/', '', $m[2]);
+    $approxBytes = (int) floor((strlen($cleanB64) * 3) / 4);
+    if ($approxBytes <= 0 || $approxBytes > 2621440) {
+        return ['ok' => false, 'error' => 'CV file size must be between 1 byte and 2.5 MB.'];
+    }
+    $finalMime = in_array(strtolower(trim($declaredMime)), $allowedMime, true) ? strtolower(trim($declaredMime)) : $detectedMime;
+    return [
+        'ok' => true,
+        'fileName' => $safeName,
+        'mimeType' => $finalMime,
+        'dataUrl' => 'data:' . $finalMime . ';base64,' . $cleanB64,
+    ];
+}
+
+if ($route === '/public/jobs' && $method === 'GET') {
+    $stmt = $pdo->query("SELECT j.*, b.name AS branch_name FROM job_postings j LEFT JOIN branches b ON b.id = j.branch_id WHERE j.status = 'published' ORDER BY j.last_date ASC, j.id DESC");
+    $rows = $stmt->fetchAll();
+    respond(['jobs' => array_map('nexgenMapJobPublic', $rows)]);
+}
+
+if (preg_match('#^/public/jobs/([a-z0-9-]+)$#i', $route, $m) && $method === 'GET') {
+    $slug = strtolower($m[1]);
+    $stmt = $pdo->prepare("SELECT j.*, b.name AS branch_name FROM job_postings j LEFT JOIN branches b ON b.id = j.branch_id WHERE LOWER(j.slug) = ? AND j.status = 'published' LIMIT 1");
+    $stmt->execute([$slug]);
+    $row = $stmt->fetch();
+    if (!$row) respond(['error' => 'Job posting not found or no longer published.'], 404);
+    respond(['job' => nexgenMapJobPublic($row)]);
+}
+
+if (preg_match('#^/public/jobs/([a-z0-9-]+)/apply$#i', $route, $m) && $method === 'POST') {
+    nexgenCheckRateLimit($rootDir, 'job_apply', 15, 300);
+    $slug = strtolower($m[1]);
+    $stmt = $pdo->prepare("SELECT * FROM job_postings WHERE LOWER(slug) = ? AND status = 'published' LIMIT 1");
+    $stmt->execute([$slug]);
+    $job = $stmt->fetch();
+    if (!$job) respond(['error' => 'Job posting not found or no longer accepting applications.'], 404);
+    if (!nexgenIsJobOpenPhp($job)) respond(['error' => 'Applications for this position have closed.'], 400);
+
+    $b = getJsonBody();
+    $fullName = substr(trim((string) ($b['fullName'] ?? '')), 0, 140);
+    $fatherName = substr(trim((string) ($b['fatherName'] ?? '')), 0, 140);
+    $email = substr(strtolower(trim((string) ($b['email'] ?? ''))), 0, 160);
+    $phone = substr(trim((string) ($b['phone'] ?? '')), 0, 40);
+    $cnic = substr(trim((string) ($b['cnic'] ?? '')), 0, 25);
+    $city = substr(trim((string) ($b['city'] ?? '')), 0, 80);
+    $address = substr(trim((string) ($b['address'] ?? '')), 0, 300);
+    $expectedSalary = substr(trim((string) ($b['expectedSalary'] ?? '')), 0, 60);
+    $coverLetter = substr(trim((string) ($b['coverLetter'] ?? '')), 0, 2500);
+
+    if (strlen($fullName) < 2) respond(['error' => 'Please enter your full name.'], 400);
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) respond(['error' => 'Please enter a valid email address.'], 400);
+    if (strlen((string) preg_replace('/\D/', '', $phone)) < 10) respond(['error' => 'Please enter a valid phone / WhatsApp number.'], 400);
+    if ($city === '') respond(['error' => 'Please enter your city.'], 400);
+
+    $eduRaw = is_array($b['education'] ?? null) ? array_slice($b['education'], 0, 12) : [];
+    $education = [];
+    foreach ($eduRaw as $e) {
+        if (!is_array($e)) continue;
+        $deg = substr(trim((string) ($e['degree'] ?? '')), 0, 120);
+        $inst = substr(trim((string) ($e['institution'] ?? '')), 0, 160);
+        if ($deg === '' && $inst === '') continue;
+        $education[] = [
+            'degree' => $deg,
+            'institution' => $inst,
+            'passingYear' => substr(trim((string) ($e['passingYear'] ?? '')), 0, 10),
+            'grade' => substr(trim((string) ($e['grade'] ?? '')), 0, 40),
+        ];
+    }
+    if (empty($education)) respond(['error' => 'Please add at least one education record.'], 400);
+
+    $expRaw = is_array($b['experience'] ?? null) ? array_slice($b['experience'], 0, 12) : [];
+    $experience = [];
+    foreach ($expRaw as $x) {
+        if (!is_array($x)) continue;
+        $comp = substr(trim((string) ($x['company'] ?? '')), 0, 140);
+        $role = substr(trim((string) ($x['role'] ?? '')), 0, 120);
+        if ($comp === '' && $role === '') continue;
+        $experience[] = [
+            'company' => $comp,
+            'role' => $role,
+            'duration' => substr(trim((string) ($x['duration'] ?? '')), 0, 80),
+            'summary' => substr(trim((string) ($x['summary'] ?? '')), 0, 500),
+        ];
+    }
+
+    $cv = nexgenValidateCvPhp((string) ($b['cvFileName'] ?? ''), (string) ($b['cvMimeType'] ?? ''), (string) ($b['cvDataUrl'] ?? ''));
+    if (!$cv['ok']) respond(['error' => $cv['error']], 400);
+
+    $jobBranchId = $job['branch_id'] !== null ? (int) $job['branch_id'] : null;
+    $ins = $pdo->prepare('INSERT INTO job_applications (job_id, job_title, job_slug, branch_id, full_name, father_name, email, phone, cnic, city, address, expected_salary, cover_letter, education_json, experience_json, cv_file_name, cv_mime_type, cv_data_url, status, hr_notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    $ins->execute([
+        (int) $job['id'],
+        (string) $job['title'],
+        (string) $job['slug'],
+        $jobBranchId,
+        $fullName,
+        $fatherName,
+        $email,
+        $phone,
+        $cnic,
+        $city,
+        $address,
+        $expectedSalary,
+        $coverLetter,
+        json_encode($education),
+        json_encode($experience),
+        $cv['fileName'],
+        $cv['mimeType'],
+        $cv['dataUrl'],
+        'new',
+        '',
+    ]);
+    $appId = (int) $pdo->lastInsertId();
+
+    $logBranchId = $jobBranchId ?? (int) ($pdo->query('SELECT id FROM branches ORDER BY id ASC LIMIT 1')->fetchColumn() ?: 1);
+    $hrEmail = trim((string) ($job['notify_email'] ?? '')) ?: 'hr@nexgentele.com';
+    try {
+        $el = $pdo->prepare('INSERT INTO email_logs (branch_id, customer_id, to_email, from_address, subject, template, status) VALUES (?, NULL, ?, ?, ?, ?, ?)');
+        $el->execute([$logBranchId, $hrEmail, 'careers@nexgentele.com', substr("New Application: {$job['title']} — {$fullName}", 0, 250), 'hr_application_received', 'queued']);
+        $el->execute([$logBranchId, $email, 'careers@nexgentele.com', substr("Application Received: {$job['title']} at NexGen Telecommunication", 0, 250), 'hr_applicant_confirmation', 'queued']);
+    } catch (Throwable) {
+        // Non-fatal
+    }
+    pushNotifPhp($pdo, $jobBranchId, $jobBranchId ? 'branch-manager' : 'super-admin', 'New Job Application', "{$fullName} applied for {$job['title']} ({$city}). CV: {$cv['fileName']}.", 'system', null, null, 'hr');
+    auditLog($pdo, $jobBranchId, $fullName, 'customer', 'JOB_APPLICATION_SUBMITTED', 'job_application', (string) $appId, "Applied for {$job['title']} ({$job['slug']}) with CV {$cv['fileName']}");
+    respond([
+        'ok' => true,
+        'applicationId' => $appId,
+        'message' => "Application submitted for {$job['title']}. Our HR team has received your profile and CV.",
+    ], 201);
+}
+
+if (str_starts_with($route, '/hr/')) {
+    $actor = requireAuth($pdo);
+    $isSuper = $actor['role'] === 'super-admin';
+    $isMgr = $actor['role'] === 'branch-manager';
+    if (!$isSuper && !$isMgr) respond(['error' => 'Only Super Admin or Branch Manager can manage HR jobs and applicants.'], 403);
+    $actorBranchId = scopeActorBranchId($actor);
+
+    if ($route === '/hr/jobs' && $method === 'GET') {
+        $sql = 'SELECT j.*, b.name AS branch_name, (SELECT COUNT(*) FROM job_applications a WHERE a.job_id = j.id) AS applicant_count FROM job_postings j LEFT JOIN branches b ON b.id = j.branch_id';
+        $params = [];
+        if (!$isSuper) {
+            $sql .= ' WHERE j.branch_id IS NULL OR j.branch_id = ?';
+            $params[] = $actorBranchId;
+        }
+        $sql .= ' ORDER BY j.id DESC';
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        respond(['jobs' => array_map('nexgenMapJobAdmin', $stmt->fetchAll())]);
+    }
+
+    if ($route === '/hr/jobs' && $method === 'POST') {
+        $b = getJsonBody();
+        $title = substr(trim((string) ($b['title'] ?? '')), 0, 140);
+        $department = substr(trim((string) ($b['department'] ?? 'Operations')), 0, 80);
+        $location = substr(trim((string) ($b['location'] ?? '')), 0, 120);
+        $description = substr(trim((string) ($b['description'] ?? '')), 0, 5000);
+        $requirements = substr(trim((string) ($b['requirements'] ?? '')), 0, 3000);
+        $salaryRange = substr(trim((string) ($b['salaryRange'] ?? '')), 0, 80);
+        $lastDate = substr(trim((string) ($b['lastDate'] ?? '')), 0, 10);
+        $notifyEmail = substr(strtolower(trim((string) ($b['notifyEmail'] ?? 'hr@nexgentele.com'))), 0, 160);
+        $empType = in_array((string) ($b['employmentType'] ?? ''), ['full-time', 'part-time', 'contract', 'internship'], true) ? (string) $b['employmentType'] : 'full-time';
+        $status = in_array((string) ($b['status'] ?? ''), ['draft', 'published', 'closed'], true) ? (string) $b['status'] : 'published';
+        if (strlen($title) < 3 || $location === '' || strlen($description) < 10 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $lastDate)) {
+            respond(['error' => 'Title, location, description (min 10 chars), and valid last date (YYYY-MM-DD) are required.'], 400);
+        }
+        $branchId = $isSuper
+            ? (($b['branchId'] === null || $b['branchId'] === '' || !isset($b['branchId'])) ? null : (int) $b['branchId'])
+            : $actorBranchId;
+        if ($branchId !== null && $branchId <= 0) $branchId = null;
+
+        $slug = nexgenSlugifyJob($title);
+        $chk = $pdo->prepare('SELECT id FROM job_postings WHERE slug = ? LIMIT 1');
+        $chk->execute([$slug]);
+        if ($chk->fetchColumn() !== false) {
+            $slug = nexgenSlugifyJob($title, bin2hex(random_bytes(2)));
+        }
+
+        $pdo->prepare('INSERT INTO job_postings (branch_id, slug, title, department, location, employment_type, salary_range, description, requirements, last_date, status, notify_email, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$branchId, $slug, $title, $department, $location, $empType, $salaryRange, $description, $requirements, $lastDate, $status, $notifyEmail, (int) $actor['user_id']]);
+        $newId = (int) $pdo->lastInsertId();
+        $rowStmt = $pdo->prepare('SELECT j.*, b.name AS branch_name, 0 AS applicant_count FROM job_postings j LEFT JOIN branches b ON b.id = j.branch_id WHERE j.id = ? LIMIT 1');
+        $rowStmt->execute([$newId]);
+        auditLog($pdo, $branchId, $actor['name'], $actor['role'], 'JOB_POSTED', 'job_posting', (string) $newId, "Published job \"{$title}\" ({$slug}), deadline {$lastDate}");
+        respond(['job' => nexgenMapJobAdmin($rowStmt->fetch())], 201);
+    }
+
+    if (preg_match('#^/hr/jobs/(\d+)$#', $route, $m) && $method === 'PATCH') {
+        $id = (int) $m[1];
+        $stmt = $pdo->prepare('SELECT * FROM job_postings WHERE id = ? LIMIT 1');
+        $stmt->execute([$id]);
+        $job = $stmt->fetch();
+        if (!$job) respond(['error' => 'Job posting not found.'], 404);
+        if (!$isSuper && ($job['branch_id'] === null || (int) $job['branch_id'] !== $actorBranchId)) {
+            respond(['error' => 'Branch managers can only edit their own branch job postings.'], 403);
+        }
+        $b = getJsonBody();
+        $fields = [];
+        $params = [];
+        if (isset($b['title']) && strlen(trim((string) $b['title'])) >= 3) { $fields[] = 'title = ?'; $params[] = substr(trim((string) $b['title']), 0, 140); }
+        if (isset($b['department'])) { $fields[] = 'department = ?'; $params[] = substr(trim((string) $b['department']), 0, 80); }
+        if (isset($b['location'])) { $fields[] = 'location = ?'; $params[] = substr(trim((string) $b['location']), 0, 120); }
+        if (isset($b['salaryRange'])) { $fields[] = 'salary_range = ?'; $params[] = substr(trim((string) $b['salaryRange']), 0, 80); }
+        if (isset($b['description'])) { $fields[] = 'description = ?'; $params[] = substr(trim((string) $b['description']), 0, 5000); }
+        if (isset($b['requirements'])) { $fields[] = 'requirements = ?'; $params[] = substr(trim((string) $b['requirements']), 0, 3000); }
+        if (isset($b['notifyEmail'])) { $fields[] = 'notify_email = ?'; $params[] = substr(strtolower(trim((string) $b['notifyEmail'])), 0, 160); }
+        if (isset($b['lastDate']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string) $b['lastDate']))) { $fields[] = 'last_date = ?'; $params[] = trim((string) $b['lastDate']); }
+        if (isset($b['employmentType']) && in_array((string) $b['employmentType'], ['full-time', 'part-time', 'contract', 'internship'], true)) { $fields[] = 'employment_type = ?'; $params[] = (string) $b['employmentType']; }
+        if (isset($b['status']) && in_array((string) $b['status'], ['draft', 'published', 'closed'], true)) { $fields[] = 'status = ?'; $params[] = (string) $b['status']; }
+        if (!empty($fields)) {
+            $params[] = $id;
+            $pdo->prepare('UPDATE job_postings SET ' . implode(', ', $fields) . ' WHERE id = ?')->execute($params);
+        }
+        $rowStmt = $pdo->prepare('SELECT j.*, b.name AS branch_name, (SELECT COUNT(*) FROM job_applications a WHERE a.job_id = j.id) AS applicant_count FROM job_postings j LEFT JOIN branches b ON b.id = j.branch_id WHERE j.id = ? LIMIT 1');
+        $rowStmt->execute([$id]);
+        respond(['job' => nexgenMapJobAdmin($rowStmt->fetch())]);
+    }
+
+    if (preg_match('#^/hr/jobs/(\d+)$#', $route, $m) && $method === 'DELETE') {
+        $id = (int) $m[1];
+        $stmt = $pdo->prepare('SELECT branch_id FROM job_postings WHERE id = ? LIMIT 1');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if (!$row) respond(['error' => 'Job posting not found.'], 404);
+        if (!$isSuper && ($row['branch_id'] === null || (int) $row['branch_id'] !== $actorBranchId)) {
+            respond(['error' => 'Branch isolation violation.'], 403);
+        }
+        $pdo->prepare('DELETE FROM job_postings WHERE id = ?')->execute([$id]);
+        respond(['ok' => true]);
+    }
+
+    if ($route === '/hr/applications' && $method === 'GET') {
+        $where = [];
+        $params = [];
+        if (!$isSuper) {
+            $where[] = '(branch_id IS NULL OR branch_id = ?)';
+            $params[] = $actorBranchId;
+        }
+        if (!empty($_GET['jobId']) && ctype_digit((string) $_GET['jobId'])) {
+            $where[] = 'job_id = ?';
+            $params[] = (int) $_GET['jobId'];
+        }
+        $stFilter = strtolower(trim((string) ($_GET['status'] ?? '')));
+        if ($stFilter !== '' && $stFilter !== 'all' && in_array($stFilter, ['new', 'shortlisted', 'interview', 'offered', 'hired', 'rejected'], true)) {
+            $where[] = 'status = ?';
+            $params[] = $stFilter;
+        }
+        $sql = 'SELECT id, job_id, job_title, job_slug, branch_id, full_name, father_name, email, phone, cnic, city, address, expected_salary, cover_letter, education_json, experience_json, cv_file_name, cv_mime_type, (cv_data_url IS NOT NULL AND CHAR_LENGTH(cv_data_url) > 0) AS has_cv, status, hr_notes, applied_at, updated_at FROM job_applications';
+        if (!empty($where)) $sql .= ' WHERE ' . implode(' AND ', $where);
+        $sql .= ' ORDER BY id DESC LIMIT 300';
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        respond(['applications' => array_map('nexgenMapApplicationPhp', $stmt->fetchAll())]);
+    }
+
+    if (preg_match('#^/hr/applications/(\d+)/cv$#', $route, $m) && $method === 'GET') {
+        $id = (int) $m[1];
+        $stmt = $pdo->prepare('SELECT branch_id, cv_file_name, cv_mime_type, cv_data_url FROM job_applications WHERE id = ? LIMIT 1');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if (!$row || empty($row['cv_data_url'])) respond(['error' => 'CV file not found.'], 404);
+        if (!$isSuper && $row['branch_id'] !== null && (int) $row['branch_id'] !== $actorBranchId) {
+            respond(['error' => 'Branch isolation violation.'], 403);
+        }
+        if (!preg_match('#^data:([^;]+);base64,(.+)$#s', (string) $row['cv_data_url'], $dm)) {
+            respond(['error' => 'Stored CV payload is corrupted.'], 500);
+        }
+        $bin = base64_decode($dm[2], true);
+        if ($bin === false) respond(['error' => 'Stored CV payload is corrupted.'], 500);
+        $safeFile = (string) preg_replace('/[^A-Za-z0-9._-]/', '_', (string) $row['cv_file_name']);
+        header('Content-Type: ' . ((string) ($row['cv_mime_type'] ?: $dm[1])));
+        header('Content-Disposition: attachment; filename="' . $safeFile . '"');
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: no-store');
+        echo $bin;
+        exit;
+    }
+
+    if (preg_match('#^/hr/applications/(\d+)$#', $route, $m) && $method === 'PATCH') {
+        $id = (int) $m[1];
+        $stmt = $pdo->prepare('SELECT * FROM job_applications WHERE id = ? LIMIT 1');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if (!$row) respond(['error' => 'Application not found.'], 404);
+        if (!$isSuper && $row['branch_id'] !== null && (int) $row['branch_id'] !== $actorBranchId) {
+            respond(['error' => 'Branch isolation violation.'], 403);
+        }
+        $b = getJsonBody();
+        $fields = [];
+        $params = [];
+        $validStatuses = ['new', 'shortlisted', 'interview', 'offered', 'hired', 'rejected'];
+        if (isset($b['status']) && in_array((string) $b['status'], $validStatuses, true)) {
+            $nextStatus = (string) $b['status'];
+            $fields[] = 'status = ?';
+            $params[] = $nextStatus;
+            if ($nextStatus !== (string) $row['status']) {
+                $logBranchId = $row['branch_id'] !== null ? (int) $row['branch_id'] : (int) ($pdo->query('SELECT id FROM branches ORDER BY id ASC LIMIT 1')->fetchColumn() ?: 1);
+                try {
+                    $pdo->prepare('INSERT INTO email_logs (branch_id, customer_id, to_email, from_address, subject, template, status) VALUES (?, NULL, ?, ?, ?, ?, ?)')
+                        ->execute([$logBranchId, (string) $row['email'], 'careers@nexgentele.com', substr("Application Update: {$row['job_title']} — Status: " . strtoupper($nextStatus), 0, 250), 'hr_status_update', 'queued']);
+                } catch (Throwable) {
+                    // Non-fatal
+                }
+            }
+        }
+        if (isset($b['hrNotes'])) {
+            $fields[] = 'hr_notes = ?';
+            $params[] = substr(trim((string) $b['hrNotes']), 0, 2000);
+        }
+        if (!empty($fields)) {
+            $params[] = $id;
+            $pdo->prepare('UPDATE job_applications SET ' . implode(', ', $fields) . ' WHERE id = ?')->execute($params);
+        }
+        $outStmt = $pdo->prepare('SELECT id, job_id, job_title, job_slug, branch_id, full_name, father_name, email, phone, cnic, city, address, expected_salary, cover_letter, education_json, experience_json, cv_file_name, cv_mime_type, (cv_data_url IS NOT NULL AND CHAR_LENGTH(cv_data_url) > 0) AS has_cv, status, hr_notes, applied_at, updated_at FROM job_applications WHERE id = ? LIMIT 1');
+        $outStmt->execute([$id]);
+        respond(['application' => nexgenMapApplicationPhp($outStmt->fetch())]);
+    }
+
+    if (preg_match('#^/hr/applications/(\d+)$#', $route, $m) && $method === 'DELETE') {
+        $id = (int) $m[1];
+        $stmt = $pdo->prepare('SELECT branch_id FROM job_applications WHERE id = ? LIMIT 1');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if (!$row) respond(['error' => 'Application not found.'], 404);
+        if (!$isSuper && $row['branch_id'] !== null && (int) $row['branch_id'] !== $actorBranchId) {
+            respond(['error' => 'Branch isolation violation.'], 403);
+        }
+        $pdo->prepare('DELETE FROM job_applications WHERE id = ?')->execute([$id]);
+        respond(['ok' => true]);
+    }
+
+    respond(['error' => 'Unknown HR endpoint.'], 404);
 }
 
 respond(['error' => 'Endpoint not yet mapped in PHP API bridge.', 'route' => $route], 404);
