@@ -11,6 +11,7 @@ import type {
 } from '../shared/types';
 import { BranchLocationPicker } from './BranchLocationPicker';
 import { BranchModulesTab } from './BranchModulesTab';
+import { InvoiceSettingsAndCronPanel } from './InvoiceSettingsAndCronPanel';
 import { RadiusNasTab } from './RadiusNasTab';
 import { WhatsAppQrLinkPanel } from './WhatsAppQrLinkPanel';
 
@@ -423,7 +424,16 @@ export const BranchesIntegrationsView: React.FC<{
   const [newKeyName, setNewKeyName] = useState('');
 
   const [smtpHost, setSmtpHost] = useState(selectedBranch?.smtp.host ?? '');
+  const [smtpPort, setSmtpPort] = useState(selectedBranch?.smtp.port ?? 465);
+  const [smtpEncryption, setSmtpEncryption] = useState<'ssl' | 'tls' | 'none'>(
+    selectedBranch?.smtp.encryption ?? 'ssl'
+  );
   const [smtpUser, setSmtpUser] = useState(selectedBranch?.smtp.username ?? '');
+  const [smtpPassword, setSmtpPassword] = useState('');
+  const [smtpFromName, setSmtpFromName] = useState(selectedBranch?.smtp.fromName ?? '');
+  const [smtpFromAddress, setSmtpFromAddress] = useState(selectedBranch?.smtp.fromAddress ?? '');
+  const [smtpTestEmail, setSmtpTestEmail] = useState(activeUser.email ?? '');
+  const [smtpTestBusy, setSmtpTestBusy] = useState(false);
   const [waPhoneId, setWaPhoneId] = useState(selectedBranch?.whatsapp.phoneNumberId ?? '');
   const [waDisplay, setWaDisplay] = useState(selectedBranch?.whatsapp.displayPhone ?? '');
   const [jcId, setJcId] = useState(selectedBranch?.paymentGateway.jazzcashMerchantId ?? '');
@@ -446,7 +456,12 @@ export const BranchesIntegrationsView: React.FC<{
   const syncFieldsFromBranch = (b: Branch) => {
     setSelectedBranchId(b.id);
     setSmtpHost(b.smtp.host);
+    setSmtpPort(b.smtp.port ?? 465);
+    setSmtpEncryption(b.smtp.encryption ?? 'ssl');
     setSmtpUser(b.smtp.username);
+    setSmtpPassword('');
+    setSmtpFromName(b.smtp.fromName ?? '');
+    setSmtpFromAddress(b.smtp.fromAddress ?? '');
     setWaPhoneId(b.whatsapp.phoneNumberId);
     setWaDisplay(b.whatsapp.displayPhone);
     setJcId(b.paymentGateway.jazzcashMerchantId);
@@ -475,7 +490,17 @@ export const BranchesIntegrationsView: React.FC<{
         {
           method: 'PATCH',
           body: JSON.stringify({
-            smtp: { ...selectedBranch.smtp, host: smtpHost, username: smtpUser, configured: true },
+            smtp: {
+              ...selectedBranch.smtp,
+              host: smtpHost.trim(),
+              port: Number(smtpPort) || 465,
+              encryption: smtpEncryption,
+              username: smtpUser.trim(),
+              ...(smtpPassword.trim() ? { password: smtpPassword } : {}),
+              fromName: smtpFromName.trim(),
+              fromAddress: smtpFromAddress.trim(),
+              configured: Boolean(smtpHost.trim() && smtpUser.trim()),
+            },
             whatsapp: {
               ...selectedBranch.whatsapp,
               phoneNumberId: waPhoneId,
@@ -516,7 +541,8 @@ export const BranchesIntegrationsView: React.FC<{
         setJcSaltInput('');
         setEpHashKeyInput('');
       }
-      setSavedNotice(`Saved services, exact map pin, gateways & webhook secrets for ${selectedBranch.name}.`);
+      setSmtpPassword('');
+      setSavedNotice(`Saved SMTP credentials, invoice settings, map pin & gateways for ${selectedBranch.name}.`);
       await onRefresh();
     } catch (err) {
       setErrorNotice(err instanceof Error ? err.message : 'Failed to save branch settings.');
@@ -764,22 +790,133 @@ export const BranchesIntegrationsView: React.FC<{
 
           <form onSubmit={handleSaveBranchConfig} className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="space-y-3">
-              <h3 className="text-xs font-semibold text-slate-700">SMTP Email Relay</h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-700">SMTP Email Relay</h3>
+                {selectedBranch.smtp.passwordConfigured ? (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    Password Saved
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                    Password Missing
+                  </span>
+                )}
+              </div>
               <div>
                 <label className="block text-xs text-slate-500 mb-1">SMTP Host</label>
                 <input
                   value={smtpHost}
                   onChange={(e) => setSmtpHost(e.target.value)}
+                  placeholder="smtp.hostinger.com"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Port</label>
+                  <input
+                    type="number"
+                    value={smtpPort}
+                    onChange={(e) => setSmtpPort(Number(e.target.value) || 465)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Encryption</label>
+                  <select
+                    value={smtpEncryption}
+                    onChange={(e) => setSmtpEncryption(e.target.value as 'ssl' | 'tls' | 'none')}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="ssl">SSL (465)</option>
+                    <option value="tls">TLS (587)</option>
+                    <option value="none">None (25)</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">SMTP Username (Sending Email)</label>
+                <input
+                  value={smtpUser}
+                  onChange={(e) => setSmtpUser(e.target.value)}
+                  placeholder="billing@yourdomain.com"
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-500 mb-1">SMTP Username</label>
+                <label className="block text-xs text-slate-500 mb-1">
+                  SMTP Password (Write-Only, Encrypted)
+                </label>
                 <input
-                  value={smtpUser}
-                  onChange={(e) => setSmtpUser(e.target.value)}
+                  type="password"
+                  autoComplete="new-password"
+                  value={smtpPassword}
+                  onChange={(e) => setSmtpPassword(e.target.value)}
+                  placeholder={
+                    selectedBranch.smtp.passwordConfigured
+                      ? 'Leave blank to keep saved password'
+                      : 'Enter sending email password'
+                  }
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
                 />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">From Name</label>
+                  <input
+                    value={smtpFromName}
+                    onChange={(e) => setSmtpFromName(e.target.value)}
+                    placeholder="NexGen Billing"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">From Email</label>
+                  <input
+                    type="email"
+                    value={smtpFromAddress}
+                    onChange={(e) => setSmtpFromAddress(e.target.value)}
+                    placeholder={smtpUser || 'billing@yourdomain.com'}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="email"
+                  value={smtpTestEmail}
+                  onChange={(e) => setSmtpTestEmail(e.target.value)}
+                  placeholder="Test recipient email"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg font-mono"
+                />
+                <button
+                  type="button"
+                  disabled={smtpTestBusy || !smtpTestEmail.trim()}
+                  onClick={async () => {
+                    setSmtpTestBusy(true);
+                    setSavedNotice(null);
+                    setErrorNotice(null);
+                    try {
+                      const res = await apiRequest<{ message?: string }>(
+                        `/api/branches/${selectedBranch.id}/smtp/test`,
+                        {
+                          method: 'POST',
+                          body: JSON.stringify({ toEmail: smtpTestEmail.trim() }),
+                        }
+                      );
+                      setSavedNotice(res.message || `Test email sent to ${smtpTestEmail.trim()}.`);
+                    } catch (err) {
+                      setErrorNotice(
+                        err instanceof Error ? err.message : 'SMTP test email failed.'
+                      );
+                    } finally {
+                      setSmtpTestBusy(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  {smtpTestBusy ? 'Sending...' : 'Test SMTP'}
+                </button>
               </div>
             </div>
 
@@ -955,6 +1092,8 @@ export const BranchesIntegrationsView: React.FC<{
               </button>
             </div>
           </form>
+
+          <InvoiceSettingsAndCronPanel branch={selectedBranch} onSaved={onRefresh} />
 
           <div className="pt-4 border-t border-slate-200">
             <WhatsAppQrLinkPanel

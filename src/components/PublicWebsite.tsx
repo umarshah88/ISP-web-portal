@@ -16,15 +16,19 @@ import {
 } from 'lucide-react';
 import { getPublicPagePath, type PublicPageSlug } from '../shared/publicRoutes';
 import { sanitizeSafeUrl } from '../shared/siteCms';
+import { apiRequest } from '../api/client';
 import type {
+  BlogPost,
   Branch,
   CoverageArea,
+  NewsAnnouncement,
   Package,
   PortalType,
   SiteCmsConfig,
 } from '../shared/types';
 import { AdSenseUnit } from './AdSenseUnit';
 import { CityAvailabilityChecker } from './CityAvailabilityChecker';
+import { NewsTickerBar } from './NewsTickerBar';
 import { PublicCustomModules } from './PublicCustomModules';
 import { PublicFooter } from './PublicFooter';
 import { PublicSubpages } from './PublicSubpages';
@@ -44,6 +48,8 @@ interface PublicWebsiteProps {
   externalRegPreselect?: { branchId: number; packageId?: number; areaNote?: string } | null;
   initialJobSlug?: string | null;
   onSelectJobSlug?: (slug: string | null) => void;
+  initialBlogSlug?: string | null;
+  onSelectBlogSlug?: (slug: string | null) => void;
 }
 
 const DOING_ICONS = {
@@ -74,10 +80,44 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
   externalRegPreselect,
   initialJobSlug,
   onSelectJobSlug,
+  initialBlogSlug,
+  onSelectBlogSlug,
 }) => {
   const { isDark } = useTheme();
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [publicAlerts, setPublicAlerts] = useState<NewsAnnouncement[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiRequest<{ posts: BlogPost[] }>('/api/public/blog')
+      .then((res) => {
+        if (cancelled) return;
+        const alertPosts = (res.posts ?? []).filter((p) => p.status === 'published' && p.isAlertBanner);
+        const mapped: NewsAnnouncement[] = alertPosts.map((p) => ({
+          id: p.id,
+          title: p.title,
+          message: p.excerpt,
+          severity: p.alertSeverity || 'update',
+          audience: 'all',
+          branchId: p.branchId,
+          isActive: true,
+          createdByUserId: 0,
+          createdByName: p.authorName,
+          createdByRole: 'super-admin',
+          createdAt: p.publishedAt || p.createdAt,
+          blogPostId: p.id,
+          blogPostSlug: p.slug,
+        }));
+        setPublicAlerts(mapped);
+      })
+      .catch(() => {
+        // Silent fallback if no alerts
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [regPreselect, setRegPreselect] = useState<{
     branchId: number;
     packageId: number;
@@ -228,6 +268,17 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
           </nav>
         )}
       </header>
+
+      <NewsTickerBar
+        announcements={publicAlerts}
+        onSelectAnnouncement={(item) => {
+          if (item.blogPostSlug && onSelectBlogSlug) {
+            onSelectBlogSlug(item.blogPostSlug);
+          } else {
+            onNavigatePage('blog');
+          }
+        }}
+      />
 
       <main className="flex-1">
         {activePage === 'home' ? (
@@ -702,6 +753,8 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
               onRegistered={onRegistered}
               initialJobSlug={initialJobSlug}
               onSelectJobSlug={onSelectJobSlug}
+              initialBlogSlug={initialBlogSlug}
+              onSelectBlogSlug={onSelectBlogSlug}
             />
             <AdSenseUnit
               monetization={cms.monetization}

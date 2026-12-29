@@ -1,10 +1,20 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Building2,
   CheckCircle2,
   User as UserIcon,
   XCircle,
 } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { apiRequest } from '../api/client';
 import { computeBranchProfitLoss, formatCurrencyPKR } from '../shared/ispRules';
 import { BandwidthUsageCharts } from './BandwidthUsageCharts';
@@ -79,6 +89,32 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     activeUser.branchId !== null
       ? branches.find((b) => b.id === activeUser.branchId)
       : undefined;
+
+  const monthlyFinanceSeries = useMemo(() => {
+    const map = new Map<string, { month: string; income: number; due: number; expense: number }>();
+    const ensure = (monthKey: string) => {
+      const m = (monthKey || '').slice(0, 7) || 'Other';
+      if (!map.has(m)) {
+        map.set(m, { month: m, income: 0, due: 0, expense: 0 });
+      }
+      return map.get(m)!;
+    };
+    invoices.forEach((inv) => {
+      const row = ensure(inv.billingMonth || inv.dueDate || '');
+      if (inv.status === 'paid') {
+        row.income += Number(inv.totalAmount || 0);
+      } else {
+        row.due += Number(inv.totalAmount || 0);
+      }
+    });
+    expenses.forEach((exp) => {
+      const row = ensure(exp.expenseDate || exp.createdAt || '');
+      row.expense += Number(exp.amount || 0);
+    });
+    return Array.from(map.values())
+      .sort((a, b) => a.month.localeCompare(b.month))
+      .slice(-6);
+  }, [invoices, expenses]);
 
   return (
     <div className="space-y-6">
@@ -219,6 +255,53 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Due, Income & Expense Counter Graph */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Income, Due & Expense Overview
+            </h2>
+            <p className="text-xs text-slate-500">
+              Monthly billing counter comparing collected income, outstanding due, and branch expenses (PKR).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+              Income: {formatCurrencyPKR(pl.collectedRevenue)}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+              Due: {formatCurrencyPKR(pl.outstandingAmount)}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-red-50 text-red-800 border border-red-200 font-semibold">
+              Expense: {formatCurrencyPKR(pl.totalExpenses)}
+            </span>
+          </div>
+        </div>
+        {monthlyFinanceSeries.length > 0 ? (
+          <div className="w-full h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={monthlyFinanceSeries} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#64748b' }} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
+                <Tooltip
+                  formatter={(value: unknown) => formatCurrencyPKR(Number(value || 0))}
+                />
+                <Legend wrapperStyle={{ fontSize: '12px' }} />
+                <Bar dataKey="income" name="Income (Paid)" fill="#059669" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="due" name="Due (Unpaid/Overdue)" fill="#d97706" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="expense" name="Expenses" fill="#dc2626" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="h-36 flex items-center justify-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
+            No invoices or expenses recorded yet for chart display.
+          </div>
+        )}
+      </div>
 
       {/* Network Bandwidth Consumption Graphs */}
       <BandwidthUsageCharts

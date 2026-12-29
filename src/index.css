@@ -146,6 +146,13 @@
     color: #fb7185 !important;
   }
 
+  html.dark .text-purple-700:not(.invoice-a4-print-sheet *),
+  html.dark .text-purple-800:not(.invoice-a4-print-sheet *),
+  html.dark .text-purple-900:not(.invoice-a4-print-sheet *),
+  html.dark .text-purple-950:not(.invoice-a4-print-sheet *) {
+    color: #d8b4fe !important;
+  }
+
   html.dark .bg-blue-50:not(.invoice-a4-print-sheet *),
   html.dark .bg-blue-50\/70:not(.invoice-a4-print-sheet *),
   html.dark .bg-blue-50\/30:not(.invoice-a4-print-sheet *) {
@@ -165,6 +172,11 @@
     background-color: rgba(159, 18, 57, 0.25) !important;
   }
 
+  html.dark .bg-purple-50:not(.invoice-a4-print-sheet *),
+  html.dark .bg-purple-100:not(.invoice-a4-print-sheet *) {
+    background-color: rgba(107, 33, 168, 0.28) !important;
+  }
+
   html.dark .border-blue-200:not(.invoice-a4-print-sheet *) {
     border-color: rgba(59, 130, 246, 0.4) !important;
   }
@@ -180,6 +192,11 @@
   html.dark .border-red-200:not(.invoice-a4-print-sheet *),
   html.dark .border-rose-200:not(.invoice-a4-print-sheet *) {
     border-color: rgba(244, 63, 94, 0.38) !important;
+  }
+
+  html.dark .border-purple-200:not(.invoice-a4-print-sheet *),
+  html.dark .border-purple-300:not(.invoice-a4-print-sheet *) {
+    border-color: rgba(168, 85, 247, 0.42) !important;
   }
 
   html.dark input:not([type="checkbox"]):not([type="radio"]):not(.invoice-a4-print-sheet *),

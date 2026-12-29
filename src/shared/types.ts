@@ -89,6 +89,9 @@ export interface SmtpConfig {
   fromName: string;
   fromAddress: string;
   configured: boolean;
+  /** Write-only server-side secret; never returned to client APIs. */
+  password?: string;
+  passwordConfigured?: boolean;
 }
 
 export type WhatsAppLinkMode = 'cloud_api' | 'web_qr';
@@ -118,6 +121,49 @@ export interface WhatsAppConfig {
   bridgeApiKeyHash?: string;
   bridgeApiKeyPreview?: string;
   pairingToken?: string;
+  n8nEnabled?: boolean;
+  n8nWebhookUrl?: string;
+  /** Write-only server-side secret; never returned to client APIs. */
+  n8nWebhookSecret?: string;
+  n8nWebhookSecretPreview?: string;
+  n8nEvents?: string[];
+  n8nLastTriggeredAt?: string | null;
+  n8nLastStatus?: string;
+}
+
+export interface InvoiceCustomField {
+  label: string;
+  value: string;
+}
+
+export interface InvoiceSettings {
+  customTitle: string;
+  showLogo: boolean;
+  showHqDetails: boolean;
+  showCustomerEmail: boolean;
+  showCustomerPhone: boolean;
+  showCustomerAddress: boolean;
+  showCustomerCnic: boolean;
+  showPackageSpeed: boolean;
+  showDiscount: boolean;
+  showTax: boolean;
+  showBankDetails: boolean;
+  showPaymentTerms: boolean;
+  showTransactionId: boolean;
+  showPaidStamp: boolean;
+  showSignatureLine: boolean;
+  showFooterPage: boolean;
+  termsText: string;
+  customFields: InvoiceCustomField[];
+}
+
+export interface RecurringBillingConfig {
+  enabled: boolean;
+  dayOfMonth: number;
+  dueDaysAfterIssue: number;
+  autoSendEmail: boolean;
+  autoSendWhatsApp: boolean;
+  lastRunMonth?: string | null;
 }
 
 export interface PaymentGatewayConfig {
@@ -170,6 +216,8 @@ export interface Branch {
   servicesSummary?: string;
   invoiceNotes?: string;
   bankAccountsText?: string;
+  invoiceSettings?: InvoiceSettings;
+  recurringBilling?: RecurringBillingConfig;
   latitude?: number;
   longitude?: number;
   isActive: boolean;
@@ -917,7 +965,28 @@ export interface NewsAnnouncement {
   createdByRole: UserRole;
   isActive: boolean;
   expiresAt?: string | null;
+  blogPostId?: number | null;
+  blogPostSlug?: string | null;
   createdAt: string;
+}
+
+export interface BlogPost {
+  id: number;
+  branchId: number | null;
+  slug: string;
+  title: string;
+  category: string;
+  excerpt: string;
+  content: string;
+  coverImageUrl: string;
+  authorName: string;
+  authorRole: string;
+  status: 'draft' | 'published';
+  isAlertBanner: boolean;
+  alertSeverity: 'info' | 'update' | 'alert' | 'maintenance';
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type NotificationTargetRole =
@@ -1044,6 +1113,7 @@ export interface AppDatabase {
   portalNotifications?: PortalNotification[];
   jobPostings?: JobPosting[];
   jobApplications?: JobApplication[];
+  blogPosts?: BlogPost[];
   siteCms?: SiteCmsConfig;
   cmsRevisions?: SiteCmsRevision[];
 }

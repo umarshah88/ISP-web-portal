@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Printer, Receipt, X } from 'lucide-react';
+import { CheckCircle2, Mail, Printer, Receipt, X } from 'lucide-react';
+import { apiRequest } from '../api/client';
+import { resolveInvoiceSettings } from '../shared/invoiceConfig';
 import { FIXED_HQ_COMPANY_DETAILS } from '../shared/ispRules';
 import type { Branch, Customer, Invoice, Package } from '../shared/types';
 
@@ -31,6 +33,35 @@ function extractShortInvoiceNo(invoiceNumber: string): string {
   return parts.length >= 2 ? parts[parts.length - 1] : invoiceNumber;
 }
 
+const PaidRoundStamp: React.FC<{ dateLabel: string; txRef?: string | null; compact?: boolean }> = ({
+  dateLabel,
+  txRef,
+  compact = false,
+}) => (
+  <div
+    aria-label="PAID receipt stamp"
+    className={`pointer-events-none select-none rounded-full border-[4px] border-double border-red-600/85 text-red-600/90 flex flex-col items-center justify-center text-center -rotate-12 bg-red-50/20 ${
+      compact ? 'w-20 h-20 border-[3px]' : 'w-28 h-28'
+    }`}
+  >
+    <div
+      className={`border-t border-b border-red-600/80 px-2 font-display font-black tracking-[0.18em] leading-tight ${
+        compact ? 'text-xs' : 'text-lg'
+      }`}
+    >
+      PAID
+    </div>
+    <div className={`font-mono font-bold mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+      {dateLabel}
+    </div>
+    {txRef && !compact && (
+      <div className="font-mono text-[7px] max-w-[82px] truncate opacity-85 mt-0.5">
+        {txRef}
+      </div>
+    )}
+  </div>
+);
+
 export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
   invoice,
   customer,
@@ -39,6 +70,10 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
   onClose,
 }) => {
   const [printFormat, setPrintFormat] = useState<'a4' | 'thermal'>('a4');
+  const [emailSending, setEmailSending] = useState(false);
+  const [emailNotice, setEmailNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const settings = resolveInvoiceSettings(branch?.invoiceSettings);
 
   useEffect(() => {
     const cleanup = () => {
@@ -65,12 +100,42 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
     }, 60);
   };
 
+  const handleEmailReceipt = async () => {
+    setEmailSending(true);
+    setEmailNotice(null);
+    try {
+      const res = await apiRequest<{ message?: string; delivered?: boolean }>(
+        `/api/invoices/${invoice.id}/send-email`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ toEmail: customer?.email }),
+        }
+      );
+      setEmailNotice({
+        ok: true,
+        text:
+          res.message ||
+          (res.delivered
+            ? `Receipt emailed to ${customer?.email || 'subscriber'}.`
+            : 'Receipt logged (configure SMTP password in Branches & API to deliver live).'),
+      });
+    } catch (err) {
+      setEmailNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Unable to send invoice email.',
+      });
+    } finally {
+      setEmailSending(false);
+    }
+  };
+
   const isPaid = invoice.status === 'paid';
   const balanceDue = isPaid ? 0 : invoice.totalAmount;
   const invoiceDateFormatted = formatInvoiceDate(
     invoice.billingMonth ? `${invoice.billingMonth}-01` : invoice.dueDate
   );
   const dueDateFormatted = formatInvoiceDate(invoice.dueDate);
+  const paidDateFormatted = formatInvoiceDate(invoice.paidAt || new Date().toISOString());
   const shortNumber = extractShortInvoiceNo(invoice.invoiceNumber);
 
   const cityLineParts = [customer?.city, customer?.province, customer?.postalCode].filter(Boolean);
@@ -117,14 +182,23 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
               </button>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={emailSending}
+              onClick={() => void handleEmailReceipt()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-600 disabled:opacity-50 rounded-lg cursor-pointer"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              {emailSending ? 'Sending...' : isPaid ? 'Email Receipt' : 'Email Invoice'}
+            </button>
             <button
               type="button"
               onClick={() => handlePrint(printFormat)}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
-              {printFormat === 'thermal' ? 'Print 80mm Receipt' : 'Print A4 / Save PDF'}
+              {printFormat === 'thermal' ? 'Print 80mm' : 'Print / PDF'}
             </button>
             <button
               type="button"
@@ -136,18 +210,40 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
           </div>
         </div>
 
+        {emailNotice && (
+          <div
+            className={`no-print px-4 py-2 rounded-lg text-xs font-medium flex items-center gap-2 ${
+              emailNotice.ok
+                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                : 'bg-red-50 text-red-800 border border-red-200'
+            }`}
+          >
+            {emailNotice.ok && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+            {emailNotice.text}
+          </div>
+        )}
+
         {printFormat === 'thermal' ? (
-          <div className="receipt-thermal-print-sheet mx-auto w-[302px] bg-white rounded-xl shadow-2xl border border-slate-200 p-4 font-mono text-[11px] leading-[1.45] text-slate-950">
+          <div className="receipt-thermal-print-sheet relative mx-auto w-[302px] bg-white rounded-xl shadow-2xl border border-slate-200 p-4 font-mono text-[11px] leading-[1.45] text-slate-950">
+            {isPaid && settings.showPaidStamp && (
+              <div className="absolute right-3 top-24 z-10">
+                <PaidRoundStamp dateLabel={paidDateFormatted} compact />
+              </div>
+            )}
             <div className="text-center border-b border-dashed border-slate-400 pb-2.5 space-y-0.5">
-              <img
-                src="/brand/nexgen-logo.png"
-                alt="NexGen Telecommunication"
-                className="h-10 w-auto object-contain mx-auto mb-1"
-              />
-              <div className="font-bold text-xs">{FIXED_HQ_COMPANY_DETAILS.companyName}</div>
+              {settings.showLogo && (
+                <img
+                  src="/brand/nexgen-logo.png"
+                  alt="NexGen Telecommunication"
+                  className="h-10 w-auto object-contain mx-auto mb-1"
+                />
+              )}
+              <div className="font-bold text-xs">{settings.customTitle || FIXED_HQ_COMPANY_DETAILS.companyName}</div>
               <div>{branch?.name || 'NexGen Branch'}</div>
-              {branch?.phone && <div>Tel: {branch.phone}</div>}
-              {branch?.address && <div className="text-[10px]">{branch.address}</div>}
+              {settings.showHqDetails && branch?.phone && <div>Tel: {branch.phone}</div>}
+              {settings.showHqDetails && branch?.address && (
+                <div className="text-[10px]">{branch.address}</div>
+              )}
             </div>
             <div className="py-2 border-b border-dashed border-slate-400 space-y-0.5">
               <div className="flex justify-between"><span>Receipt #</span><span className="font-bold">{shortNumber}</span></div>
@@ -155,7 +251,7 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
               <div className="flex justify-between"><span>Date:</span><span>{invoiceDateFormatted}</span></div>
               <div className="flex justify-between"><span>Due:</span><span>{dueDateFormatted}</span></div>
               <div className="flex justify-between"><span>Status:</span><span className="font-bold uppercase">{invoice.status}</span></div>
-              {invoice.transactionId && (
+              {settings.showTransactionId && invoice.transactionId && (
                 <div className="flex justify-between"><span>Tx ID:</span><span className="truncate max-w-[160px]">{invoice.transactionId}</span></div>
               )}
             </div>
@@ -163,15 +259,16 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
               <div className="font-bold">SUBSCRIBER:</div>
               <div>{customer?.name || 'Subscriber'}</div>
               {customer?.customerCode && <div>ID: {customer.customerCode}</div>}
-              {customer?.phone && <div>{customer.phone}</div>}
+              {settings.showCustomerPhone && customer?.phone && <div>{customer.phone}</div>}
+              {settings.showCustomerCnic && customer?.cnic && <div>CNIC: {customer.cnic}</div>}
             </div>
             <div className="py-2 border-b border-dashed border-slate-400 space-y-1">
               <div className="font-bold">{itemDescription}</div>
               <div className="flex justify-between"><span>Subtotal</span><span>{formatRs(invoice.amount)}</span></div>
-              {invoice.discountAmount > 0 && (
+              {settings.showDiscount && invoice.discountAmount > 0 && (
                 <div className="flex justify-between"><span>Discount</span><span>-{formatRs(invoice.discountAmount)}</span></div>
               )}
-              {invoice.taxAmount > 0 && (
+              {settings.showTax && invoice.taxAmount > 0 && (
                 <div className="flex justify-between"><span>Tax</span><span>{formatRs(invoice.taxAmount)}</span></div>
               )}
               <div className="flex justify-between font-bold text-xs pt-1 border-t border-slate-300">
@@ -181,48 +278,83 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
                 <span>BALANCE DUE</span><span>{formatRs(balanceDue)}</span>
               </div>
             </div>
+            {settings.customFields.length > 0 && (
+              <div className="py-2 border-b border-dashed border-slate-400 space-y-0.5 text-[10px]">
+                {settings.customFields.map((cf, i) => (
+                  <div key={i} className="flex justify-between gap-2">
+                    <span>{cf.label}:</span>
+                    <span className="text-right font-semibold">{cf.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="pt-2.5 text-center text-[10px] space-y-0.5">
-              {pg?.jazzcashMerchantId && <div>JazzCash: {pg.jazzcashMerchantId}</div>}
-              {pg?.easypaisaStoreId && <div>EasyPaisa: {pg.easypaisaStoreId}</div>}
+              {settings.showBankDetails && pg?.jazzcashMerchantId && <div>JazzCash: {pg.jazzcashMerchantId}</div>}
+              {settings.showBankDetails && pg?.easypaisaStoreId && <div>EasyPaisa: {pg.easypaisaStoreId}</div>}
               <div>Thank you for choosing NexGen Telecom!</div>
               <div className="text-[9px] text-slate-600">{FIXED_HQ_COMPANY_DETAILS.website}</div>
             </div>
           </div>
         ) : (
-        /* Exact A4 Sheet matching DEC_a2a309c8.pdf (no Invoice Ninja logo) */
-        <div className="invoice-a4-print-sheet bg-white rounded-xl shadow-2xl border border-slate-200 p-8 sm:p-11 flex flex-col justify-between min-h-[1040px] text-slate-900">
+        <div className="invoice-a4-print-sheet relative bg-white rounded-xl shadow-2xl border border-slate-200 p-8 sm:p-11 flex flex-col justify-between min-h-[1040px] text-slate-900">
+          {isPaid && settings.showPaidStamp && (
+            <div className="absolute right-12 top-[310px] z-10 opacity-95">
+              <PaidRoundStamp dateLabel={paidDateFormatted} txRef={invoice.transactionId} />
+            </div>
+          )}
           <div>
-            {/* Top Row: Left Logo, Right FIXED HQ Company Details */}
+            {/* Top Row: Left Logo, Right HQ Company Details */}
             <div className="flex items-start justify-between gap-6">
-              <div className="pt-1">
-                <img
-                  src="/brand/nexgen-logo.png"
-                  alt="NexGen Telecommunication"
-                  className="h-24 w-auto object-contain"
-                />
+              <div className="pt-1 space-y-2">
+                {settings.showLogo && (
+                  <img
+                    src="/brand/nexgen-logo.png"
+                    alt="NexGen Telecommunication"
+                    className="h-24 w-auto object-contain"
+                  />
+                )}
+                {settings.customTitle && (
+                  <div className="font-display text-lg font-bold tracking-tight text-slate-900 uppercase">
+                    {isPaid ? `${settings.customTitle} / PAYMENT RECEIPT` : settings.customTitle}
+                  </div>
+                )}
               </div>
               <div className="text-right text-[12px] leading-[1.6] text-slate-400 font-normal">
-                <div className="text-slate-500">{FIXED_HQ_COMPANY_DETAILS.companyName}</div>
-                <div>{FIXED_HQ_COMPANY_DETAILS.phone}</div>
-                <div>{FIXED_HQ_COMPANY_DETAILS.addressLine1}</div>
-                <div>{FIXED_HQ_COMPANY_DETAILS.addressLine2}</div>
-                <div>{FIXED_HQ_COMPANY_DETAILS.cityLine}</div>
-                <div>{FIXED_HQ_COMPANY_DETAILS.country}</div>
-                <div>{FIXED_HQ_COMPANY_DETAILS.website}</div>
-                <div>{FIXED_HQ_COMPANY_DETAILS.email}</div>
-                <div>{FIXED_HQ_COMPANY_DETAILS.ntn}</div>
+                <div className="text-slate-600 font-semibold">{FIXED_HQ_COMPANY_DETAILS.companyName}</div>
+                {settings.showHqDetails && (
+                  <>
+                    <div>{FIXED_HQ_COMPANY_DETAILS.phone}</div>
+                    <div>{FIXED_HQ_COMPANY_DETAILS.addressLine1}</div>
+                    <div>{FIXED_HQ_COMPANY_DETAILS.addressLine2}</div>
+                    <div>{FIXED_HQ_COMPANY_DETAILS.cityLine}</div>
+                    <div>{FIXED_HQ_COMPANY_DETAILS.country}</div>
+                    <div>{FIXED_HQ_COMPANY_DETAILS.website}</div>
+                    <div>{FIXED_HQ_COMPANY_DETAILS.email}</div>
+                    <div>{FIXED_HQ_COMPANY_DETAILS.ntn}</div>
+                  </>
+                )}
               </div>
             </div>
 
             {/* Customer Issued To + Teal Invoice Summary Card */}
             <div className="mt-10 flex flex-col sm:flex-row sm:items-start justify-between gap-6">
               <div className="text-[12.5px] leading-[1.6] text-slate-800 max-w-sm">
-                <div className="font-bold text-slate-900 mb-1">Invoice issued to:</div>
+                <div className="font-bold text-slate-900 mb-1">
+                  {isPaid ? 'Payment received from:' : 'Invoice issued to:'}
+                </div>
                 <div className="font-medium text-slate-900">{customer?.name || 'Subscriber'}</div>
-                {customer?.phone && <div>{customer.phone}</div>}
-                {customer?.email && <div>{customer.email}</div>}
-                {customer?.address && <div>{customer.address}</div>}
-                {cityLineParts.length > 0 && <div>{cityLineParts.join(', ')}</div>}
+                {customer?.customerCode && (
+                  <div className="font-mono text-xs text-slate-600">ID: {customer.customerCode}</div>
+                )}
+                {settings.showCustomerPhone && customer?.phone && <div>{customer.phone}</div>}
+                {settings.showCustomerEmail && customer?.email && <div>{customer.email}</div>}
+                {settings.showCustomerCnic && customer?.cnic && (
+                  <div className="font-mono text-xs">CNIC: {customer.cnic}</div>
+                )}
+                {settings.showCustomerAddress && customer?.address && <div>{customer.address}</div>}
+                {settings.showCustomerAddress && cityLineParts.length > 0 && (
+                  <div>{cityLineParts.join(', ')}</div>
+                )}
                 <div>Pakistan</div>
               </div>
 
@@ -239,6 +371,12 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
                   <span className="opacity-95">Due Date</span>
                   <span className="font-mono">{dueDateFormatted}</span>
                 </div>
+                {settings.showTransactionId && invoice.paymentMethod && (
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="opacity-95">Method</span>
+                    <span className="font-mono uppercase">{invoice.paymentMethod}</span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-4 font-semibold pt-0.5">
                   <span>Invoice Total</span>
                   <span className="font-mono tabular-nums">{formatRs(invoice.totalAmount)}</span>
@@ -246,13 +384,13 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
               </div>
             </div>
 
-            {/* Line Item Table with Periwinkle/Indigo Header */}
+            {/* Line Item Table */}
             <div className="mt-9">
               <div className="grid grid-cols-12 bg-[#7882d6] text-white text-[12.5px] font-semibold rounded-md px-4 py-2.5">
                 <div className="col-span-3">Item</div>
                 <div className="col-span-4">Description</div>
                 <div className="col-span-2 text-right">Unit Cost</div>
-                <div className="col-span-1 text-center">Quantity</div>
+                <div className="col-span-1 text-center">Qty</div>
                 <div className="col-span-2 text-right">Line Total</div>
               </div>
               <div className="grid grid-cols-12 items-center text-[12.5px] text-slate-900 px-4 py-4 border-b border-slate-200">
@@ -268,19 +406,34 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
               </div>
             </div>
 
+            {/* Custom Fields (Configured in Invoice Settings) */}
+            {settings.customFields.length > 0 && (
+              <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 text-[12px]">
+                {settings.customFields.map((cf, idx) => (
+                  <div key={idx}>
+                    <div className="text-[10px] uppercase tracking-wider font-semibold text-slate-500">
+                      {cf.label}
+                    </div>
+                    <div className="font-semibold text-slate-900">{cf.value}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Terms Left & Totals + Balance Due Right */}
             <div className="mt-7 flex flex-col sm:flex-row sm:items-start justify-between gap-6">
               <div className="text-[12px] leading-[1.6] text-slate-800 max-w-md space-y-2">
-                <div>
-                  <div className="font-bold text-slate-900">Invoice Terms:</div>
+                {settings.showPaymentTerms && (
                   <div>
-                    Invoice Terms: This is a Computer-Generated Invoice. It Does Not Require a
-                    Stamp or Signature.
+                    <div className="font-bold text-slate-900">Invoice Terms:</div>
+                    <div>{settings.termsText}</div>
                   </div>
-                </div>
+                )}
                 <div className="text-[11px] font-mono text-slate-500 pt-1">
                   Ref: {invoice.invoiceNumber} · Status: {invoice.status.toUpperCase()}
-                  {invoice.transactionId ? ` · Tx: ${invoice.transactionId}` : ''}
+                  {settings.showTransactionId && invoice.transactionId
+                    ? ` · Tx: ${invoice.transactionId}`
+                    : ''}
                 </div>
               </div>
 
@@ -289,7 +442,7 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
                   <span className="text-slate-700">Net</span>
                   <span className="font-mono tabular-nums">{formatRs(invoice.amount)}</span>
                 </div>
-                {invoice.discountAmount > 0 && (
+                {settings.showDiscount && invoice.discountAmount > 0 && (
                   <div className="flex items-center justify-between px-3">
                     <span className="text-slate-700">Discount</span>
                     <span className="font-mono tabular-nums text-emerald-700">
@@ -297,7 +450,7 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
                     </span>
                   </div>
                 )}
-                {invoice.taxAmount > 0 && (
+                {settings.showTax && invoice.taxAmount > 0 && (
                   <div className="flex items-center justify-between px-3">
                     <span className="text-slate-700">Tax</span>
                     <span className="font-mono tabular-nums">{formatRs(invoice.taxAmount)}</span>
@@ -308,61 +461,61 @@ export const PrintableInvoiceModal: React.FC<PrintableInvoiceModalProps> = ({
                   <span className="font-mono tabular-nums">{formatRs(invoice.totalAmount)}</span>
                 </div>
                 <div className="flex items-center justify-between bg-[#7882d6] text-white font-bold text-[14px] rounded-md px-3.5 py-2.5 mt-1">
-                  <span>Balance Due</span>
+                  <span>{isPaid ? 'Paid / Balance Due' : 'Balance Due'}</span>
                   <span className="font-mono tabular-nums">{formatRs(balanceDue)}</span>
                 </div>
               </div>
             </div>
 
-            {/* Dynamic Branch Bank Deposit & Credentials Area (editable per branch) */}
-            <div className="mt-12 text-[12px] leading-[1.6] text-slate-900 space-y-3">
-              {bankAccountsText ? (
-                <div className="whitespace-pre-line">{bankAccountsText}</div>
-              ) : (
-                <div className="space-y-1.5">
-                  <div className="font-semibold">For Bank Deposit / Payment:</div>
-                  {(pg?.bankName || pg?.bankIban) && (
-                    <div>
-                      <div>Title: {pg.bankAccountTitle || branch?.name || FIXED_HQ_COMPANY_DETAILS.companyName}</div>
-                      <div>Bank Name: {pg.bankName}</div>
-                      {pg.bankIban && <div>IBAN / Account: {pg.bankIban}</div>}
-                    </div>
-                  )}
-                  {(pg?.jazzcashMerchantId || pg?.easypaisaStoreId) && (
-                    <div>
-                      {pg.jazzcashMerchantId && <div>JazzCash: {pg.jazzcashMerchantId}</div>}
-                      {pg.easypaisaStoreId && <div>EasyPaisa: {pg.easypaisaStoreId}</div>}
-                    </div>
-                  )}
-                  {!pg?.bankName && !pg?.bankIban && !pg?.jazzcashMerchantId && !pg?.easypaisaStoreId && (
-                    <div className="text-slate-600">
-                      Contact your branch office for bank transfer or mobile wallet details.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {invoiceNotes && (
-                <div className="whitespace-pre-line text-slate-700 pt-1">{invoiceNotes}</div>
-              )}
-
-              <div className="pt-2 leading-[1.55]">
-                <div className="font-bold text-slate-950">
-                  {branch?.name || 'NexGen Telecommunication'}
-                </div>
-                {branch?.address && <div className="text-slate-700">{branch.address}</div>}
-                {branch?.phone && <div className="font-bold text-slate-950">{branch.phone}</div>}
-                {branch?.email && (
-                  <div className="font-bold text-blue-700 underline">{branch.email}</div>
+            {/* Dynamic Branch Bank Deposit & Credentials Area */}
+            {settings.showBankDetails && (
+              <div className="mt-12 text-[12px] leading-[1.6] text-slate-900 space-y-3">
+                {bankAccountsText ? (
+                  <div className="whitespace-pre-line">{bankAccountsText}</div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="font-semibold">For Bank Deposit / Payment:</div>
+                    {(pg?.bankName || pg?.bankIban) && (
+                      <div>
+                        <div>Title: {pg.bankAccountTitle || branch?.name || FIXED_HQ_COMPANY_DETAILS.companyName}</div>
+                        <div>Bank Name: {pg.bankName}</div>
+                        {pg.bankIban && <div>IBAN / Account: {pg.bankIban}</div>}
+                      </div>
+                    )}
+                    {(pg?.jazzcashMerchantId || pg?.easypaisaStoreId) && (
+                      <div>
+                        {pg.jazzcashMerchantId && <div>JazzCash: {pg.jazzcashMerchantId}</div>}
+                        {pg.easypaisaStoreId && <div>EasyPaisa: {pg.easypaisaStoreId}</div>}
+                      </div>
+                    )}
+                  </div>
                 )}
-                <div className="font-bold text-blue-700 underline">
-                  {FIXED_HQ_COMPANY_DETAILS.website}
-                </div>
+
+                {invoiceNotes && (
+                  <div className="whitespace-pre-line text-slate-700 pt-1">{invoiceNotes}</div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-6 pt-2 leading-[1.55] text-[12px]">
+              <div className="font-bold text-slate-950">
+                {branch?.name || 'NexGen Telecommunication'}
+              </div>
+              {settings.showHqDetails && branch?.address && (
+                <div className="text-slate-700">{branch.address}</div>
+              )}
+              {settings.showHqDetails && branch?.phone && (
+                <div className="font-bold text-slate-950">{branch.phone}</div>
+              )}
+              {branch?.email && (
+                <div className="font-bold text-blue-700 underline">{branch.email}</div>
+              )}
+              <div className="font-bold text-blue-700 underline">
+                {FIXED_HQ_COMPANY_DETAILS.website}
               </div>
             </div>
           </div>
 
-          {/* Footer Page Indicator */}
           <div className="pt-10 text-center text-[11px] italic text-slate-400">Page 1 of 1</div>
         </div>
         )}

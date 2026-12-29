@@ -90,6 +90,7 @@ import {
 } from './server/hostingerExport.ts';
 import type {
   AppDatabase,
+  BlogPost,
   Branch,
   BranchModuleKey,
   ComplaintPriority,
@@ -129,6 +130,22 @@ import {
   slugifyJobTitle,
   validateJobApplicationInput,
 } from './src/shared/careers.ts';
+import {
+  sanitizeBlogImageUrl,
+  slugifyBlogTitle,
+} from './src/shared/blog.ts';
+import {
+  CUSTOMER_CSV_HEADERS,
+  buildCsvDocument,
+  parseCsvRecords,
+  validateCustomerImportRow,
+} from './src/shared/csv.ts';
+import {
+  buildN8nWorkflowTemplate,
+  resolveInvoiceSettings,
+  resolveRecurringBillingConfig,
+} from './src/shared/invoiceConfig.ts';
+import { sendSmtpEmail } from './server/smtpMailer.ts';
 import { runAiManagementCopilot } from './server/aiCopilot.ts';
 import {
   clearAuthCookie,
@@ -385,6 +402,8 @@ async function startServer() {
     },
     smtp: {
       ...b.smtp,
+      password: undefined,
+      passwordConfigured: Boolean(b.smtp?.password),
       username: '',
     },
     paymentGateway: {
@@ -392,6 +411,22 @@ async function startServer() {
       jazzcashMerchantId: '',
       easypaisaStoreId: '',
     },
+  });
+
+  const sanitizeBranchForClient = (b: Branch): Branch => ({
+    ...b,
+    smtp: {
+      ...b.smtp,
+      password: undefined,
+      passwordConfigured: Boolean(b.smtp?.password),
+    },
+    whatsapp: {
+      ...b.whatsapp,
+      n8nWebhookSecret: undefined,
+      n8nWebhookSecretPreview: b.whatsapp?.n8nWebhookSecret ? '••••saved••••' : '',
+    },
+    invoiceSettings: resolveInvoiceSettings(b.invoiceSettings),
+    recurringBilling: resolveRecurringBillingConfig(b.recurringBilling),
   });
 
   // Public Website & Portal Directory Metadata (strictly non-sensitive public data, Redis-cached)
@@ -1181,10 +1216,11 @@ async function startServer() {
     const filterBranchId =
       scope.role === 'super-admin' && req.query.branchId ? Number(req.query.branchId) : null;
 
-    const branches =
+    const rawBranches =
       scope.role === 'super-admin'
         ? db.branches
         : db.branches.filter((b) => b.id === scope.branchId);
+    const branches = rawBranches.map(sanitizeBranchForClient);
 
     const activeScopeBranch = scope.branchId
       ? db.branches.find((b) => b.id === scope.branchId)
@@ -1250,10 +1286,15 @@ async function startServer() {
       packages:
         scope.role === 'super-admin' || scope.role === 'customer'
           ? db.packages
-          : modAllowed('packages')
-            ? scopeByBranch(db.packages, scope.role, scope.branchId, filterBranchId)
+          : modAllowed('packages') && scope.branchId !== null
+            ? db.packages.filter((p) => p.branchId === scope.branchId)
             : [],
-      publicPackages: db.packages.filter((p) => p.isActive),
+      publicPackages:
+        scope.role === 'super-admin' || scope.role === 'customer'
+          ? db.packages.filter((p) => p.isActive)
+          : scope.branchId !== null
+            ? db.packages.filter((p) => p.isActive && p.branchId === scope.branchId)
+            : [],
       coverageAreas:
         scope.role === 'super-admin' || scope.role === 'customer'
           ? db.coverageAreas
@@ -1366,6 +1407,13 @@ async function startServer() {
       newsAnnouncements: filterNewsForUser(db.newsAnnouncements ?? [], {
         role: scope.role,
         branchId: scope.branchId,
+      }),
+      blogPosts: (db.blogPosts ?? []).filter((post) => {
+        if (scope.role === 'super-admin') return true;
+        if (scope.role === 'branch-manager') {
+          return post.branchId === scope.branchId || (post.branchId === null && post.status === 'published');
+        }
+        return post.status === 'published' && (post.branchId === null || post.branchId === scope.branchId);
       }),
       portalNotifications: filterNotificationsForUser(db.portalNotifications ?? [], {
         id: activeUser.id,
@@ -2316,6 +2364,8 @@ async function startServer() {
       allowedModules,
       latitude,
       longitude,
+      invoiceSettings,
+      recurringBilling,
     } = req.body ?? {};
     if (typeof name === 'string' && name.trim()) branch.name = name.trim();
     if (latitude !== undefined || longitude !== undefined) {
@@ -2340,14 +2390,55 @@ async function startServer() {
     if (typeof servicesSummary === 'string') branch.servicesSummary = servicesSummary.trim();
     if (typeof invoiceNotes === 'string') branch.invoiceNotes = invoiceNotes.trim();
     if (typeof bankAccountsText === 'string') branch.bankAccountsText = bankAccountsText.trim();
-    if (smtp) branch.smtp = { ...branch.smtp, ...smtp };
+    if (smtp && typeof smtp === 'object') {
+      const incoming = smtp as Record<string, unknown>;
+      const existingPass = branch.smtp?.password;
+      const newPass = typeof incoming.password === 'string' && incoming.password.trim()
+        ? incoming.password.trim()
+        : existingPass;
+      branch.smtp = {
+        ...branch.smtp,
+        host: typeof incoming.host === 'string' ? incoming.host.trim() : branch.smtp.host,
+        port: Number.isFinite(Number(incoming.port)) && Number(incoming.port) > 0
+          ? Number(incoming.port)
+          : (branch.smtp.port || 587),
+        username: typeof incoming.username === 'string' ? incoming.username.trim() : branch.smtp.username,
+        encryption: incoming.encryption === 'ssl' || incoming.encryption === 'none' || incoming.encryption === 'tls'
+          ? incoming.encryption
+          : (branch.smtp.encryption || 'tls'),
+        fromName: typeof incoming.fromName === 'string' ? incoming.fromName.trim() : (branch.smtp.fromName || branch.name),
+        fromAddress: typeof incoming.fromAddress === 'string' ? incoming.fromAddress.trim() : (branch.smtp.fromAddress || branch.email),
+        password: newPass,
+        passwordConfigured: Boolean(newPass),
+        configured: Boolean(
+          (typeof incoming.host === 'string' ? incoming.host.trim() : branch.smtp.host) &&
+          (typeof incoming.username === 'string' ? incoming.username.trim() : branch.smtp.username)
+        ),
+      };
+    }
     if (whatsapp) {
-      const { pairingToken: _pt, bridgeUrl: _bu, bridgeApiKeyPreview: _bk, bridgeConfigured: _bc, ...safeWa } =
-        whatsapp as Record<string, unknown>;
+      const {
+        pairingToken: _pt,
+        bridgeUrl: _bu,
+        bridgeApiKeyPreview: _bk,
+        bridgeConfigured: _bc,
+        n8nWebhookSecret: _ns,
+        n8nWebhookSecretPreview: _nsp,
+        ...safeWa
+      } = whatsapp as Record<string, unknown>;
       branch.whatsapp = { ...branch.whatsapp, ...safeWa };
     }
     if (paymentGateway) branch.paymentGateway = { ...branch.paymentGateway, ...paymentGateway };
     if (socialLinks) branch.socialLinks = { ...branch.socialLinks, ...socialLinks };
+    if (invoiceSettings && typeof invoiceSettings === 'object') {
+      branch.invoiceSettings = resolveInvoiceSettings(invoiceSettings);
+    }
+    if (recurringBilling && typeof recurringBilling === 'object') {
+      branch.recurringBilling = {
+        ...resolveRecurringBillingConfig(recurringBilling),
+        lastRunMonth: branch.recurringBilling?.lastRunMonth ?? null,
+      };
+    }
     if (typeof isActive === 'boolean' && scope.role === 'super-admin') {
       branch.isActive = isActive;
     }
@@ -2364,11 +2455,11 @@ async function startServer() {
       action: 'UPDATE_BRANCH_CONFIG',
       entityType: 'branch',
       entityId: branch.prefix,
-      details: `Updated details, invoice credentials & gateways for ${branch.name}`,
+      details: `Updated details, SMTP, invoice settings & gateways for ${branch.name}`,
     });
     writeDb(db);
     void appCache.invalidatePrefix('public:');
-    res.json(branch);
+    res.json(sanitizeBranchForClient(branch));
   });
 
   app.delete('/api/branches/:id', (req, res) => {
@@ -6807,6 +6898,703 @@ async function startServer() {
     db.jobApplications = list;
     writeDb(db);
     res.json({ ok: true });
+  });
+
+  // ---------- BLOG MANAGEMENT SYSTEM (PUBLIC + ADMIN/MANAGER) ----------
+  const toPublicBlog = (p: BlogPost) => ({
+    id: p.id,
+    branchId: p.branchId,
+    slug: p.slug,
+    title: p.title,
+    category: p.category,
+    excerpt: p.excerpt,
+    content: p.content,
+    coverImageUrl: sanitizeBlogImageUrl(p.coverImageUrl),
+    authorName: p.authorName,
+    authorRole: p.authorRole,
+    status: p.status,
+    isAlertBanner: Boolean(p.isAlertBanner),
+    alertSeverity: p.alertSeverity || 'info',
+    publishedAt: p.publishedAt,
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+  });
+
+  app.get('/api/public/blog', (_req, res) => {
+    const db = readDb();
+    const posts = (db.blogPosts ?? [])
+      .filter((p) => p.status === 'published')
+      .sort((a, b) => (b.publishedAt || b.createdAt).localeCompare(a.publishedAt || a.createdAt))
+      .map(toPublicBlog);
+    res.json({ posts });
+  });
+
+  app.get('/api/public/blog/:slug', (req, res) => {
+    const slug = String(req.params.slug || '').trim().toLowerCase();
+    const db = readDb();
+    const post = (db.blogPosts ?? []).find(
+      (p) => p.slug.toLowerCase() === slug && p.status === 'published'
+    );
+    if (!post) return res.status(404).json({ error: 'Blog article not found.' });
+    res.json({ post: toPublicBlog(post) });
+  });
+
+  app.get('/api/blog', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    const db = readDb();
+    const list = (db.blogPosts ?? [])
+      .filter((p) => {
+        if (scope.role === 'super-admin') return true;
+        if (scope.role === 'branch-manager') {
+          return p.branchId === scope.branchId || (p.branchId === null && p.status === 'published');
+        }
+        return p.status === 'published' && (p.branchId === null || p.branchId === scope.branchId);
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    res.json({ posts: list });
+  });
+
+  app.post('/api/blog', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Only Super Admin or Branch Manager can publish blog posts.' });
+    }
+    const b = req.body ?? {};
+    const title = String(b.title ?? '').trim().slice(0, 160);
+    const category = String(b.category ?? 'Announcements').trim().slice(0, 60);
+    const excerpt = String(b.excerpt ?? '').trim().slice(0, 400);
+    const content = String(b.content ?? '').trim().slice(0, 15000);
+    const coverImageUrl = sanitizeBlogImageUrl(String(b.coverImageUrl ?? ''));
+    const status: 'draft' | 'published' = b.status === 'draft' ? 'draft' : 'published';
+    const isAlertBanner = Boolean(b.isAlertBanner);
+    const sevRaw = String(b.alertSeverity ?? 'info');
+    const alertSeverity: BlogPost['alertSeverity'] =
+      sevRaw === 'update' || sevRaw === 'alert' || sevRaw === 'maintenance' ? sevRaw : 'info';
+    if (title.length < 3 || content.length < 10) {
+      return res.status(400).json({ error: 'Title (min 3 chars) and article content (min 10 chars) are required.' });
+    }
+    const db = readDb();
+    if (!Array.isArray(db.blogPosts)) db.blogPosts = [];
+    const branchId =
+      scope.role === 'super-admin'
+        ? b.branchId === null || b.branchId === '' || b.branchId === undefined
+          ? null
+          : Number(b.branchId)
+        : scope.branchId;
+    let slug = slugifyBlogTitle(title);
+    if (db.blogPosts.some((p) => p.slug === slug)) {
+      slug = slugifyBlogTitle(title, crypto.randomBytes(2).toString('hex'));
+    }
+    const nowIso = new Date().toISOString();
+    const post: BlogPost = {
+      id: nextId(db.blogPosts),
+      branchId: branchId && Number.isFinite(branchId) ? branchId : null,
+      slug,
+      title,
+      category,
+      excerpt: excerpt || content.slice(0, 180),
+      content,
+      coverImageUrl,
+      authorName: actor.name,
+      authorRole: scope.role,
+      status,
+      isAlertBanner,
+      alertSeverity,
+      publishedAt: status === 'published' ? nowIso : null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.blogPosts.unshift(post);
+    if (status === 'published' && isAlertBanner) {
+      if (!Array.isArray(db.newsAnnouncements)) db.newsAnnouncements = [];
+      db.newsAnnouncements.unshift({
+        id: nextId(db.newsAnnouncements),
+        branchId: post.branchId,
+        title: post.title,
+        message: post.excerpt,
+        audience: 'all',
+        severity: post.alertSeverity,
+        createdByUserId: actor.userId,
+        createdByName: actor.name,
+        createdByRole: scope.role,
+        isActive: true,
+        blogPostId: post.id,
+        blogPostSlug: post.slug,
+        createdAt: nowIso,
+      });
+    }
+    appendAudit(db, {
+      branchId: post.branchId,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'BLOG_POST_CREATED',
+      entityType: 'blog_post',
+      entityId: post.id,
+      details: `Created blog post "${post.title}" (${post.status})`,
+    });
+    writeDb(db);
+    res.status(201).json({ post });
+  });
+
+  app.patch('/api/blog/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const post = (db.blogPosts ?? []).find((p) => p.id === Number(req.params.id));
+    if (!post) return res.status(404).json({ error: 'Blog post not found.' });
+    if (scope.role !== 'super-admin' && post.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch managers can only edit their own branch blog posts.' });
+    }
+    const b = req.body ?? {};
+    if (typeof b.title === 'string' && b.title.trim().length >= 3) post.title = b.title.trim().slice(0, 160);
+    if (typeof b.category === 'string') post.category = b.category.trim().slice(0, 60);
+    if (typeof b.excerpt === 'string') post.excerpt = b.excerpt.trim().slice(0, 400);
+    if (typeof b.content === 'string' && b.content.trim().length >= 10) post.content = b.content.trim().slice(0, 15000);
+    if (b.coverImageUrl !== undefined) post.coverImageUrl = sanitizeBlogImageUrl(String(b.coverImageUrl));
+    if (b.status === 'draft' || b.status === 'published') {
+      post.status = b.status;
+      if (b.status === 'published' && !post.publishedAt) post.publishedAt = new Date().toISOString();
+    }
+    if (typeof b.isAlertBanner === 'boolean') post.isAlertBanner = b.isAlertBanner;
+    if (['info', 'update', 'alert', 'maintenance'].includes(String(b.alertSeverity))) {
+      post.alertSeverity = String(b.alertSeverity) as BlogPost['alertSeverity'];
+    }
+    post.updatedAt = new Date().toISOString();
+    writeDb(db);
+    res.json({ post });
+  });
+
+  app.delete('/api/blog/:id', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const list = db.blogPosts ?? [];
+    const idx = list.findIndex((p) => p.id === Number(req.params.id));
+    if (idx < 0) return res.status(404).json({ error: 'Blog post not found.' });
+    if (scope.role !== 'super-admin' && list[idx].branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation.' });
+    }
+    list.splice(idx, 1);
+    db.blogPosts = list;
+    writeDb(db);
+    res.json({ ok: true });
+  });
+
+  // ---------- CUSTOMER BULK CSV IMPORT & EXPORT ----------
+  app.get('/api/customers/export', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'customers.view')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const customers =
+      scope.role === 'super-admin'
+        ? db.customers
+        : db.customers.filter((c) => c.branchId === scope.branchId);
+    const pkgMap = new Map(db.packages.map((p) => [p.id, p.name]));
+    const rows = customers.map((c) => [
+      c.name,
+      c.email,
+      c.phone,
+      c.cnic || '',
+      c.address,
+      c.city || '',
+      pkgMap.get(c.packageId) || '',
+      c.connectionType,
+      c.billingDay,
+      c.status,
+      c.radiusUsername,
+    ]);
+    const csv = buildCsvDocument(CUSTOMER_CSV_HEADERS, rows);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="nexgen-customers-export.csv"');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send('\uFEFF' + csv);
+  });
+
+  app.post('/api/customers/import', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'customers.manage')) {
+      return res.status(403).json({ error: 'Only Super Admin or Branch Manager can bulk import customers.' });
+    }
+    const csvText = String(req.body?.csvText ?? '');
+    if (!csvText.trim()) {
+      return res.status(400).json({ error: 'Please upload or paste a valid CSV file.' });
+    }
+    const { rows } = parseCsvRecords(csvText);
+    if (rows.length === 0) {
+      return res.status(400).json({ error: 'CSV contains no data rows.' });
+    }
+    if (rows.length > 500) {
+      return res.status(400).json({ error: 'Maximum 500 customers per CSV import batch.' });
+    }
+    const db = readDb();
+    const targetBranchId =
+      scope.role === 'super-admin'
+        ? Number(req.body?.branchId) || db.branches[0]?.id || 1
+        : scope.branchId;
+    const branch = db.branches.find((b) => b.id === targetBranchId);
+    if (!branch) return res.status(404).json({ error: 'Target branch not found.' });
+
+    const branchPackages = db.packages.filter((p) => p.branchId === branch.id);
+    const defaultPkg = branchPackages[0] || db.packages[0];
+    let imported = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+    const existingEmails = new Set(db.customers.map((c) => c.email.toLowerCase()));
+    const nowIso = new Date().toISOString();
+
+    rows.forEach((rawRow, idx) => {
+      const check = validateCustomerImportRow(rawRow, idx + 2);
+      if (!check.ok) {
+        skipped++;
+        errors.push(check.error);
+        return;
+      }
+      const d = check.data;
+      if (existingEmails.has(d.email)) {
+        skipped++;
+        errors.push(`Row ${idx + 2}: Skipped duplicate email ${d.email}`);
+        return;
+      }
+      const matchedPkg =
+        branchPackages.find((p) => p.name.toLowerCase() === d.packageName.toLowerCase()) ||
+        defaultPkg;
+      const newId = nextId(db.customers);
+      const seq = String(newId).padStart(4, '0');
+      const code = `${branch.prefix}-${seq}`;
+      const radUser =
+        d.radiusUsername ||
+        `${branch.prefix.toLowerCase().replace(/[^a-z0-9]/g, '')}_${d.email.split('@')[0].replace(/[^a-z0-9]/g, '').slice(0, 12)}_${seq}`;
+      const exp = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+      db.customers.push({
+        id: newId,
+        branchId: branch.id,
+        customerCode: code,
+        radiusUsername: radUser,
+        name: d.name,
+        email: d.email,
+        phone: d.phone,
+        cnic: d.cnic,
+        address: d.address,
+        city: d.city || branch.city,
+        areaId: null,
+        kycVerified: Boolean(d.cnic),
+        packageId: matchedPkg?.id ?? 1,
+        connectionType: (d.connectionType === 'StaticIP' ? 'Static' : d.connectionType) as ConnectionType,
+        status: d.status,
+        connectionPhase: d.status === 'active' ? 'active' : 'requested',
+        billingDay: d.billingDay,
+        radiusExpiry: exp,
+        profileCompleted: Boolean(d.cnic && d.address && d.phone),
+        createdAt: nowIso,
+      });
+      existingEmails.add(d.email);
+      imported++;
+    });
+
+    appendAudit(db, {
+      branchId: branch.id,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'CUSTOMERS_CSV_IMPORTED',
+      entityType: 'customer',
+      entityId: branch.prefix,
+      details: `Imported ${imported} customers, skipped ${skipped}`,
+    });
+    writeDb(db);
+    res.json({ ok: true, imported, skipped, errors: errors.slice(0, 25) });
+  });
+
+  // ---------- WHATSAPP n8n AUTOMATION ----------
+  const isSafeN8nWebhookUrl = (raw: string): boolean => {
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'https:' && !(u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) {
+        return false;
+      }
+      const h = u.hostname.toLowerCase();
+      if (h === '169.254.169.254' || h === 'metadata.google.internal') return false;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const dispatchN8nEvent = async (branch: Branch, event: string, data: Record<string, unknown>) => {
+    const wa = branch.whatsapp;
+    if (!wa?.n8nEnabled || !wa.n8nWebhookUrl || !isSafeN8nWebhookUrl(wa.n8nWebhookUrl)) {
+      return { sent: false, reason: 'n8n not enabled or webhook URL unset' };
+    }
+    const events = Array.isArray(wa.n8nEvents) ? wa.n8nEvents : [];
+    if (events.length > 0 && !events.includes(event)) {
+      return { sent: false, reason: 'event not subscribed' };
+    }
+    const payload = JSON.stringify({
+      event,
+      branchId: branch.id,
+      branchCode: branch.code,
+      branchName: branch.name,
+      timestamp: new Date().toISOString(),
+      phone: data.phone ?? '',
+      message: data.message ?? '',
+      data,
+    });
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'User-Agent': 'NexGen-ISP-n8n-Dispatcher/1.0',
+    };
+    if (wa.n8nWebhookSecret) {
+      headers['X-NexGen-Signature'] = crypto
+        .createHmac('sha256', wa.n8nWebhookSecret)
+        .update(payload)
+        .digest('hex');
+    }
+    try {
+      const r = await fetch(wa.n8nWebhookUrl, {
+        method: 'POST',
+        headers,
+        body: payload,
+        signal: AbortSignal.timeout(8000),
+      });
+      return { sent: r.ok, status: r.status };
+    } catch (err) {
+      return { sent: false, error: err instanceof Error ? err.message : 'Network error' };
+    }
+  };
+
+  app.post('/api/whatsapp/session/:branchId/n8n', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    const branchId = Number(req.params.branchId);
+    if (scope.role !== 'super-admin' && scope.branchId !== branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation.' });
+    }
+    if (!hasPermission(scope.role, 'communications.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const branch = db.branches.find((b) => b.id === branchId);
+    if (!branch) return res.status(404).json({ error: 'Branch not found.' });
+    const url = String(req.body?.n8nWebhookUrl ?? '').trim();
+    const enabled = Boolean(req.body?.n8nEnabled);
+    if (url && !isSafeN8nWebhookUrl(url)) {
+      return res.status(400).json({ error: 'n8n Webhook URL must use https:// (or http://localhost for local testing).' });
+    }
+    const events = Array.isArray(req.body?.n8nEvents)
+      ? req.body.n8nEvents.map((e: unknown) => String(e)).slice(0, 12)
+      : ['invoice_created', 'invoice_paid', 'invoice_overdue', 'new_customer'];
+    const secret = String(req.body?.n8nWebhookSecret ?? '').trim();
+    branch.whatsapp = {
+      ...branch.whatsapp,
+      n8nEnabled: enabled,
+      n8nWebhookUrl: url,
+      n8nEvents: events,
+      ...(secret ? { n8nWebhookSecret: secret } : {}),
+    };
+    writeDb(db);
+    res.json({ ok: true, branch: sanitizeBranchForClient(branch) });
+  });
+
+  app.post('/api/whatsapp/session/:branchId/n8n/test', async (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    const branchId = Number(req.params.branchId);
+    if (scope.role !== 'super-admin' && scope.branchId !== branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation.' });
+    }
+    const db = readDb();
+    const branch = db.branches.find((b) => b.id === branchId);
+    if (!branch) return res.status(404).json({ error: 'Branch not found.' });
+    const result = await dispatchN8nEvent(branch, 'invoice_paid', {
+      phone: branch.phone,
+      message: `Test ping from ${branch.name} (${branch.prefix}) via NexGen n8n automation.`,
+      test: true,
+    });
+    branch.whatsapp.n8nLastTriggeredAt = new Date().toISOString();
+    branch.whatsapp.n8nLastStatus = result.sent ? 'ok' : (result.error || result.reason || `HTTP ${result.status}`);
+    writeDb(db);
+    res.json(result);
+  });
+
+  app.get('/api/whatsapp/session/:branchId/n8n/template', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    const branchId = Number(req.params.branchId);
+    if (scope.role !== 'super-admin' && scope.branchId !== branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation.' });
+    }
+    const db = readDb();
+    const branch = db.branches.find((b) => b.id === branchId);
+    if (!branch) return res.status(404).json({ error: 'Branch not found.' });
+    const tpl = buildN8nWorkflowTemplate({
+      branchName: branch.name,
+      branchId: branch.id,
+      webhookPath: `nexgen-wa-${branch.code.toLowerCase()}`,
+    });
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="nexgen-n8n-${branch.code.toLowerCase()}.json"`);
+    res.send(JSON.stringify(tpl, null, 2));
+  });
+
+  // ---------- SMTP TEST & INVOICE/RECEIPT EMAIL ----------
+  app.post('/api/branches/:id/smtp/test', async (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    const branchId = Number(req.params.id);
+    if (scope.role !== 'super-admin' && scope.branchId !== branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation.' });
+    }
+    if (!hasPermission(scope.role, 'integrations.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const toEmail = String(req.body?.toEmail ?? '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+      return res.status(400).json({ error: 'Enter a valid recipient email address for testing.' });
+    }
+    const db = readDb();
+    const branch = db.branches.find((b) => b.id === branchId);
+    if (!branch) return res.status(404).json({ error: 'Branch not found.' });
+    if (!branch.smtp.host || !branch.smtp.username || !branch.smtp.password) {
+      return res.status(400).json({
+        error: 'SMTP host, username, and password must all be saved before sending a test email.',
+      });
+    }
+    const result = await sendSmtpEmail({
+      host: branch.smtp.host,
+      port: branch.smtp.port || 587,
+      username: branch.smtp.username,
+      password: branch.smtp.password,
+      encryption: branch.smtp.encryption || 'tls',
+      fromName: branch.smtp.fromName || branch.name,
+      fromAddress: branch.smtp.fromAddress || branch.email,
+      to: toEmail,
+      subject: `SMTP Test — ${branch.name} (${branch.prefix})`,
+      text: `Your SMTP configuration for ${branch.name} is working properly. Sent at ${new Date().toISOString()}.`,
+    });
+    db.emailLogs.unshift({
+      id: nextId(db.emailLogs),
+      branchId: branch.id,
+      customerId: null,
+      toEmail,
+      fromAddress: branch.smtp.fromAddress || branch.email,
+      subject: `SMTP Test — ${branch.name}`,
+      template: 'smtp_test',
+      status: result.sent ? 'sent' : 'failed',
+      createdAt: new Date().toISOString(),
+    });
+    writeDb(db);
+    if (!result.sent) {
+      return res.status(502).json({ error: result.error || 'SMTP send failed.' });
+    }
+    res.json({ ok: true, message: `Test email sent to ${toEmail}.` });
+  });
+
+  app.post('/api/invoices/:id/send-email', async (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    const db = readDb();
+    const invoice = db.invoices.find((i) => i.id === Number(req.params.id));
+    if (!invoice) return res.status(404).json({ error: 'Invoice not found.' });
+    const customer = db.customers.find((c) => c.id === invoice.customerId);
+    if (scope.role === 'customer' && actor.customerId !== invoice.customerId) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    if (scope.role !== 'super-admin' && scope.role !== 'customer' && invoice.branchId !== scope.branchId) {
+      return res.status(403).json({ error: 'Branch isolation violation.' });
+    }
+    const branch = db.branches.find((b) => b.id === invoice.branchId);
+    const toEmail = String(req.body?.toEmail || customer?.email || '').trim();
+    if (!branch || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+      return res.status(400).json({ error: 'Valid recipient email is required.' });
+    }
+    const isPaid = invoice.status === 'paid';
+    const subject = `${isPaid ? 'PAID Receipt' : 'Invoice'} ${invoice.invoiceNumber} — ${branch.name}`;
+    const text = [
+      `Dear ${customer?.name || 'Subscriber'},`,
+      '',
+      `${isPaid ? 'Thank you! Your payment receipt is confirmed with PAID stamp.' : 'Your monthly internet invoice is ready.'}`,
+      `Invoice #: ${invoice.invoiceNumber}`,
+      `Billing Month: ${invoice.billingMonth}`,
+      `Amount: PKR ${invoice.totalAmount.toLocaleString('en-US')}`,
+      `Due Date: ${invoice.dueDate}`,
+      `Status: ${invoice.status.toUpperCase()}`,
+      invoice.transactionId ? `Transaction Ref: ${invoice.transactionId}` : '',
+      '',
+      `Regards,`,
+      `${branch.name} (${branch.phone})`,
+    ].filter(Boolean).join('\n');
+    const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+      <h2 style="margin:0 0 8px;color:#0f172a;">${escapeHtmlMeta(branch.name)}</h2>
+      <p style="color:#475569;font-size:14px;">${isPaid ? 'Official Payment Receipt' : 'Monthly Fiber Internet Invoice'}</p>
+      ${isPaid ? '<div style="display:inline-block;border:3px solid #dc2626;color:#dc2626;border-radius:999px;padding:10px 18px;font-weight:900;letter-spacing:2px;transform:rotate(-8deg);margin:8px 0;">PAID</div>' : ''}
+      <table style="width:100%;border-collapse:collapse;margin-top:14px;font-size:13px;">
+        <tr><td style="padding:6px 0;color:#64748b;">Invoice #</td><td style="text-align:right;font-weight:700;">${escapeHtmlMeta(invoice.invoiceNumber)}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Billing Month</td><td style="text-align:right;">${escapeHtmlMeta(invoice.billingMonth)}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Total Amount</td><td style="text-align:right;font-weight:700;">PKR ${invoice.totalAmount.toLocaleString('en-US')}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Due Date</td><td style="text-align:right;">${escapeHtmlMeta(invoice.dueDate)}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b;">Status</td><td style="text-align:right;font-weight:700;">${escapeHtmlMeta(invoice.status.toUpperCase())}</td></tr>
+      </table>
+    </div>`;
+
+    let sent = false;
+    let errMsg = '';
+    if (branch.smtp?.host && branch.smtp?.username && branch.smtp?.password) {
+      const r = await sendSmtpEmail({
+        host: branch.smtp.host,
+        port: branch.smtp.port || 587,
+        username: branch.smtp.username,
+        password: branch.smtp.password,
+        encryption: branch.smtp.encryption || 'tls',
+        fromName: branch.smtp.fromName || branch.name,
+        fromAddress: branch.smtp.fromAddress || branch.email,
+        to: toEmail,
+        subject,
+        text,
+        html,
+      });
+      sent = r.sent;
+      errMsg = r.error || '';
+    }
+    db.emailLogs.unshift({
+      id: nextId(db.emailLogs),
+      branchId: branch.id,
+      customerId: invoice.customerId,
+      toEmail,
+      fromAddress: branch.smtp?.fromAddress || branch.email,
+      subject,
+      template: isPaid ? 'paid_receipt' : 'invoice_sent',
+      status: sent ? 'sent' : (errMsg ? 'failed' : 'queued'),
+      createdAt: new Date().toISOString(),
+    });
+    writeDb(db);
+    res.json({
+      ok: true,
+      status: sent ? 'sent' : (errMsg ? 'failed' : 'queued'),
+      message: sent
+        ? `Sent ${isPaid ? 'PAID receipt' : 'invoice'} to ${toEmail} via SMTP.`
+        : errMsg
+          ? `SMTP error (logged): ${errMsg}`
+          : `Queued ${isPaid ? 'PAID receipt' : 'invoice'} email for ${toEmail}. Save an SMTP password in Branch Settings for live delivery.`,
+    });
+  });
+
+  // ---------- RECURRING BILLING CRON JOB ----------
+  app.post('/api/billing/cron', async (req, res) => {
+    const cronHeader = String(req.header('x-cron-secret') || '').trim();
+    const expectedSecret = process.env.CRON_SECRET?.trim() || '';
+    const authorizedByCron = Boolean(expectedSecret && cronHeader && cronHeader === expectedSecret);
+    if (!authorizedByCron) {
+      const actor = requireAuth(req, res);
+      if (!actor) return;
+      if (actor.role !== 'super-admin' && actor.role !== 'branch-manager') {
+        return res.status(403).json({ error: 'Only Super Admin, Branch Manager, or valid CRON_SECRET may trigger recurring billing.' });
+      }
+    }
+    const db = readDb();
+    const month = String(req.body?.billingMonth || new Date().toISOString().slice(0, 7));
+    const force = Boolean(req.body?.force);
+    const todayDay = new Date().getDate();
+    let totalGenerated = 0;
+    let totalEmailsSent = 0;
+    let totalWaTriggered = 0;
+
+    for (const branch of db.branches) {
+      const cfg = resolveRecurringBillingConfig(branch.recurringBilling);
+      if (!cfg.enabled && !force) continue;
+      if (!force && (todayDay < cfg.dayOfMonth || cfg.lastRunMonth === month)) continue;
+      const activeCusts = db.customers.filter((c) => c.branchId === branch.id && c.status === 'active');
+      for (const cust of activeCusts) {
+        const exists = db.invoices.some((i) => i.customerId === cust.id && i.billingMonth === month);
+        if (exists) continue;
+        const pkg = db.packages.find((p) => p.id === cust.packageId);
+        const amount = pkg?.price ?? 3000;
+        const taxAmount = Math.round((amount * (pkg?.taxPercent ?? 0)) / 100);
+        const dueDate = new Date(Date.now() + cfg.dueDaysAfterIssue * 86_400_000).toISOString().slice(0, 10);
+        const invId = nextId(db.invoices);
+        const inv = {
+          id: invId,
+          branchId: branch.id,
+          customerId: cust.id,
+          invoiceNumber: `${branch.prefix}-${month.replace('-', '')}-${String(invId).padStart(4, '0')}`,
+          billingMonth: month,
+          amount,
+          taxAmount,
+          discountAmount: 0,
+          totalAmount: amount + taxAmount,
+          issueDate: new Date().toISOString().slice(0, 10),
+          dueDate,
+          status: 'issued' as const,
+          createdAt: new Date().toISOString(),
+        };
+        db.invoices.unshift(inv);
+        totalGenerated++;
+        if (cfg.autoSendEmail && cust.email) {
+          let sent = false;
+          if (branch.smtp?.host && branch.smtp?.username && branch.smtp?.password) {
+            const sr = await sendSmtpEmail({
+              host: branch.smtp.host,
+              port: branch.smtp.port || 587,
+              username: branch.smtp.username,
+              password: branch.smtp.password,
+              encryption: branch.smtp.encryption || 'tls',
+              fromName: branch.smtp.fromName || branch.name,
+              fromAddress: branch.smtp.fromAddress || branch.email,
+              to: cust.email,
+              subject: `Monthly Invoice ${inv.invoiceNumber} — ${branch.name}`,
+              text: `Dear ${cust.name}, your monthly bill of PKR ${inv.totalAmount} for ${month} is due on ${dueDate}.`,
+            });
+            sent = sr.sent;
+          }
+          db.emailLogs.unshift({
+            id: nextId(db.emailLogs),
+            branchId: branch.id,
+            customerId: cust.id,
+            toEmail: cust.email,
+            fromAddress: branch.smtp?.fromAddress || branch.email,
+            subject: `Monthly Invoice ${inv.invoiceNumber}`,
+            template: 'recurring_invoice',
+            status: sent ? 'sent' : 'queued',
+            createdAt: new Date().toISOString(),
+          });
+          if (sent) totalEmailsSent++;
+        }
+        if (cfg.autoSendWhatsApp) {
+          const waRes = await dispatchN8nEvent(branch, 'invoice_created', {
+            phone: cust.phone,
+            invoiceNumber: inv.invoiceNumber,
+            amount: inv.totalAmount,
+            dueDate,
+            message: `Dear ${cust.name}, your NexGen invoice ${inv.invoiceNumber} (PKR ${inv.totalAmount}) for ${month} is due on ${dueDate}.`,
+          });
+          if (waRes.sent) totalWaTriggered++;
+        }
+      }
+      branch.recurringBilling = { ...cfg, lastRunMonth: month };
+    }
+    writeDb(db);
+    res.json({ ok: true, billingMonth: month, totalGenerated, totalEmailsSent, totalWaTriggered });
   });
 
   const httpServer = http.createServer(app);

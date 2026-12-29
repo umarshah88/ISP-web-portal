@@ -27,7 +27,11 @@ import {
 } from 'lucide-react';
 import {
   apiRequest,
+  isSessionIdleExpired,
+  readStoredSession,
+  saveStoredSession,
   setAuthToken,
+  touchLastActivity,
   type AuthSessionResponse,
   type BootstrapPayload,
   type PublicSitePayload,
@@ -67,10 +71,13 @@ import { NewsManagerView } from './components/NewsManagerView';
 import { NotificationCenter } from './components/NotificationCenter';
 import { SystemOpsView } from './components/SystemOpsView';
 import { HrCareersAdminView } from './components/HrCareersAdminView';
+import { BlogManagerView } from './components/BlogManagerView';
 import {
+  getBlogPostPath,
   getCareerJobPath,
   getDedicatedBranchPath,
   getPublicPagePath,
+  parseBlogPostSlug,
   parseCareerJobSlug,
   parseDedicatedBranchCode,
   parsePublicPageFromPath,
@@ -78,7 +85,9 @@ import {
 } from './shared/publicRoutes';
 import { ALL_BRANCH_MODULE_KEYS, hasPermission, STAFF_ROLE_LABELS } from './shared/ispRules';
 import type {
+  BlogPost,
   BranchModuleKey,
+  NewsAnnouncement,
   PermissionKey,
   PortalEntryType,
   PortalType,
@@ -94,6 +103,7 @@ interface RouteTarget {
   branchCode: string;
   dedicatedBranchCode?: string | null;
   careerJobSlug?: string | null;
+  blogPostSlug?: string | null;
 }
 
 interface NavItem {
@@ -137,6 +147,12 @@ const NAV_ITEMS: NavItem[] = [
     id: 'news',
     label: 'News & Alerts',
     icon: Megaphone,
+    managerOrAdminOnly: true,
+  },
+  {
+    id: 'blog',
+    label: 'Blog & Articles',
+    icon: FileText,
     managerOrAdminOnly: true,
   },
   {
@@ -255,6 +271,19 @@ function parseRouteFromUrl(): RouteTarget {
       careerJobSlug,
     };
   }
+  const blogPostSlug = parseBlogPostSlug(path);
+  if (blogPostSlug) {
+    return {
+      surface: 'public',
+      publicPage: 'blog',
+      portal: 'super-admin',
+      entry: 'admin',
+      branchCode: 'MAIN',
+      dedicatedBranchCode: null,
+      careerJobSlug: null,
+      blogPostSlug,
+    };
+  }
   return {
     surface: 'public',
     publicPage: parsePublicPageFromPath(path),
@@ -263,6 +292,7 @@ function parseRouteFromUrl(): RouteTarget {
     branchCode: 'MAIN',
     dedicatedBranchCode: null,
     careerJobSlug: null,
+    blogPostSlug: null,
   };
 }
 
@@ -272,6 +302,9 @@ function buildRoutePath(target: RouteTarget): string {
     if (target.dedicatedBranchCode) return getDedicatedBranchPath(target.dedicatedBranchCode);
     if (target.publicPage === 'careers' && target.careerJobSlug) {
       return getCareerJobPath(target.careerJobSlug);
+    }
+    if (target.publicPage === 'blog' && target.blogPostSlug) {
+      return getBlogPostPath(target.blogPostSlug);
     }
     return getPublicPagePath(target.publicPage);
   }
@@ -285,7 +318,21 @@ function buildRoutePath(target: RouteTarget): string {
 export default function App() {
   const { isDark } = useTheme();
   const [route, setRoute] = useState<RouteTarget>(() => parseRouteFromUrl());
-  const [activeTab, setActiveTab] = useState<string>('overview');
+  const [activeTab, setActiveTabState] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('nexgen_active_tab') || 'overview';
+    } catch {
+      return 'overview';
+    }
+  });
+  const setActiveTab = useCallback((tab: string) => {
+    setActiveTabState(tab);
+    try {
+      sessionStorage.setItem('nexgen_active_tab', tab);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [branchFilterId, setBranchFilterId] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -293,14 +340,35 @@ export default function App() {
   const [siteLoading, setSiteLoading] = useState(true);
   const [siteError, setSiteError] = useState<string | null>(null);
 
-  const [sessionToken, setSessionToken] = useState<string | null>(null);
-  const [sessionPortal, setSessionPortal] = useState<PortalType | null>(null);
-  const [sessionBranchId, setSessionBranchId] = useState<number | null>(null);
+  const initialStoredSession = (() => {
+    if (typeof window === 'undefined') return null;
+    const saved = readStoredSession();
+    if (!saved) return null;
+    if (isSessionIdleExpired()) {
+      saveStoredSession(null);
+      return null;
+    }
+    touchLastActivity();
+    return saved;
+  })();
+
+  const [sessionToken, setSessionToken] = useState<string | null>(
+    () => initialStoredSession?.token ?? null
+  );
+  const [sessionPortal, setSessionPortal] = useState<PortalType | null>(
+    () => initialStoredSession?.portalType ?? null
+  );
+  const [sessionBranchId, setSessionBranchId] = useState<number | null>(
+    () => initialStoredSession?.portalBranchId ?? null
+  );
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [openedNewsAlert, setOpenedNewsAlert] = useState<NewsAnnouncement | null>(null);
+  const [openedBlogPost, setOpenedBlogPost] = useState<BlogPost | null>(null);
+  const [openedBlogLoading, setOpenedBlogLoading] = useState(false);
   const [externalRegPreselect, setExternalRegPreselect] = useState<{
     branchId: number;
     packageId?: number;
@@ -402,7 +470,12 @@ export default function App() {
 
   const handleAuthenticated = (session: AuthSessionResponse, branchCode?: string) => {
     setAuthError(null);
-    setAuthToken(session.token);
+    saveStoredSession({
+      token: session.token,
+      portalType: session.portalType,
+      portalBranchId: session.portalBranchId,
+      branchCode: branchCode ?? session.branchCode ?? null,
+    });
     setSessionToken(session.token);
     setSessionPortal(session.portalType);
     setSessionBranchId(session.portalBranchId);
@@ -413,9 +486,10 @@ export default function App() {
     setActiveTab('overview');
   };
 
-  const handleSignOut = () => {
+  const handleSignOut = useCallback((reason?: string) => {
     void apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    setAuthError(null);
+    setAuthError(reason ?? null);
+    saveStoredSession(null);
     setAuthToken(null);
     setSessionToken(null);
     setSessionPortal(null);
@@ -423,7 +497,106 @@ export default function App() {
     setData(null);
     setBranchFilterId('');
     setActiveTab('overview');
-  };
+    try {
+      sessionStorage.removeItem('nexgen_active_tab');
+    } catch {
+      // ignore storage errors
+    }
+  }, [setActiveTab]);
+
+  // Recover session on mount if cookie exists or flag 10-minute inactivity timeout
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (sessionToken) {
+      if (isSessionIdleExpired()) {
+        handleSignOut('Your session expired after 10 minutes of inactivity. Please sign in again.');
+      }
+      return;
+    }
+    if (route.surface !== 'portal') return;
+    if (isSessionIdleExpired()) {
+      saveStoredSession(null);
+      setAuthError('Your session expired after 10 minutes of inactivity. Please sign in again.');
+      return;
+    }
+    let cancelled = false;
+    void apiRequest<{ user: { id: number }; portalType: PortalType; portalBranchId: number | null; token?: string }>('/api/auth/me')
+      .then((res) => {
+        if (cancelled || !res?.portalType) return;
+        const recoveredToken = res.token || 'cookie-session';
+        saveStoredSession({
+          token: recoveredToken,
+          portalType: res.portalType,
+          portalBranchId: res.portalBranchId ?? null,
+        });
+        setSessionToken(recoveredToken);
+        setSessionPortal(res.portalType);
+        setSessionBranchId(res.portalBranchId ?? null);
+      })
+      .catch(() => {
+        // Not signed in via cookie
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionToken, route.surface, handleSignOut]);
+
+  // Global 10-minute inactivity monitor
+  useEffect(() => {
+    if (!sessionToken) return;
+    touchLastActivity();
+    let lastTouch = Date.now();
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastTouch > 5000) {
+        lastTouch = now;
+        touchLastActivity(now);
+      }
+    };
+    const events: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'touchstart',
+      'scroll',
+      'click',
+    ];
+    events.forEach((ev) => window.addEventListener(ev, recordActivity, { passive: true }));
+    const timer = window.setInterval(() => {
+      if (isSessionIdleExpired()) {
+        handleSignOut('Your session expired after 10 minutes of inactivity. Please sign in again.');
+      }
+    }, 15_000);
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, recordActivity));
+      window.clearInterval(timer);
+    };
+  }, [sessionToken, handleSignOut]);
+
+  const handleOpenNewsAlert = useCallback(
+    async (item: NewsAnnouncement) => {
+      setOpenedNewsAlert(item);
+      setOpenedBlogPost(null);
+      if (!item.blogPostSlug) return;
+      const cached = (data?.blogPosts ?? []).find((p) => p.slug === item.blogPostSlug);
+      if (cached) {
+        setOpenedBlogPost(cached);
+        return;
+      }
+      setOpenedBlogLoading(true);
+      try {
+        const res = await apiRequest<{ post: BlogPost }>(
+          `/api/public/blog/${encodeURIComponent(item.blogPostSlug)}`
+        );
+        setOpenedBlogPost(res.post);
+      } catch {
+        // Fallback shows announcement body cleanly
+      } finally {
+        setOpenedBlogLoading(false);
+      }
+    },
+    [data?.blogPosts]
+  );
 
   if (siteLoading && !siteData) {
     return (
@@ -575,6 +748,7 @@ export default function App() {
           coverageAreas={siteData.publicCoverageAreas}
           externalRegPreselect={externalRegPreselect}
           initialJobSlug={route.careerJobSlug}
+          initialBlogSlug={route.blogPostSlug}
           onSelectJobSlug={(slug) =>
             navigateTo({
               surface: 'public',
@@ -584,6 +758,19 @@ export default function App() {
               branchCode: 'MAIN',
               dedicatedBranchCode: null,
               careerJobSlug: slug,
+              blogPostSlug: null,
+            })
+          }
+          onSelectBlogSlug={(slug) =>
+            navigateTo({
+              surface: 'public',
+              publicPage: 'blog',
+              portal: 'super-admin',
+              entry: 'admin',
+              branchCode: 'MAIN',
+              dedicatedBranchCode: null,
+              careerJobSlug: null,
+              blogPostSlug: slug,
             })
           }
           onNavigatePage={(slug) =>
@@ -595,6 +782,7 @@ export default function App() {
               branchCode: 'MAIN',
               dedicatedBranchCode: null,
               careerJobSlug: null,
+              blogPostSlug: null,
             })
           }
           onSelectBranchPage={(code) =>
@@ -690,7 +878,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={handleSignOut}
+              onClick={() => handleSignOut()}
               className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
             >
               Sign Out
@@ -817,7 +1005,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={handleSignOut}
+              onClick={() => handleSignOut()}
               className="w-full px-3 py-2 text-xs font-medium text-slate-300 border border-slate-700 rounded-lg hover:bg-slate-800 cursor-pointer flex items-center justify-center gap-1.5"
             >
               <LogOut className="w-3.5 h-3.5" /> Sign Out
@@ -969,7 +1157,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleSignOut}
+                  onClick={() => handleSignOut()}
                   className="px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <LogOut className="w-3.5 h-3.5" /> Sign Out
@@ -989,7 +1177,7 @@ export default function App() {
                   )}
                 <button
                   type="button"
-                  onClick={handleSignOut}
+                  onClick={() => handleSignOut()}
                   className="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <LogOut className="w-3.5 h-3.5" /> Sign Out
@@ -999,7 +1187,10 @@ export default function App() {
           </div>
         </header>
 
-        <NewsTickerBar announcements={data.newsAnnouncements ?? []} />
+        <NewsTickerBar
+          announcements={data.newsAnnouncements ?? []}
+          onSelectAnnouncement={(item) => void handleOpenNewsAlert(item)}
+        />
 
         <main className="flex-1 p-4 pb-24 lg:pb-6 sm:p-6 max-w-7xl w-full mx-auto">
           {data.portalType === 'customer' ? (
@@ -1176,6 +1367,14 @@ export default function App() {
                     onRefresh={fetchBootstrap}
                   />
                 )}
+              {currentNav?.id === 'blog' &&
+                (effectiveRole === 'super-admin' || effectiveRole === 'branch-manager') && (
+                  <BlogManagerView
+                    activeUser={effectiveUser}
+                    branches={data.branches}
+                    onRefresh={fetchBootstrap}
+                  />
+                )}
               {currentNav?.id === 'hr' &&
                 (effectiveRole === 'super-admin' || effectiveRole === 'branch-manager') && (
                   <HrCareersAdminView
@@ -1254,6 +1453,95 @@ export default function App() {
             await fetchBootstrap();
           }}
         />
+      )}
+      {openedNewsAlert && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={openedBlogPost?.title || openedNewsAlert.title}
+        >
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-2xl w-full max-h-[85vh] overflow-y-auto shadow-2xl">
+            <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5 flex items-center justify-between gap-3">
+              <div className="text-xs font-semibold uppercase tracking-wider text-blue-700">
+                {openedBlogPost?.category || openedNewsAlert.severity}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenedNewsAlert(null);
+                  setOpenedBlogPost(null);
+                }}
+                aria-label="Close news details"
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {openedBlogPost?.coverImageUrl && (
+              <img
+                src={openedBlogPost.coverImageUrl}
+                alt={openedBlogPost.title}
+                className="w-full h-52 object-cover bg-slate-100"
+              />
+            )}
+            <div className="p-6 space-y-4">
+              {openedBlogLoading ? (
+                <div className="text-xs text-slate-500">Loading full blog article...</div>
+              ) : (
+                <>
+                  <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white leading-tight">
+                    {openedBlogPost?.title || openedNewsAlert.title}
+                  </h2>
+                  <div className="text-xs text-slate-500">
+                    By {openedBlogPost?.authorName || openedNewsAlert.createdByName} ·{' '}
+                    {(
+                      openedBlogPost?.publishedAt ||
+                      openedBlogPost?.createdAt ||
+                      openedNewsAlert.createdAt
+                    ).slice(0, 10)}
+                  </div>
+                  <div className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                    {openedBlogPost?.content || openedNewsAlert.message}
+                  </div>
+                </>
+              )}
+              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2">
+                {openedNewsAlert.blogPostSlug && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const slug = openedNewsAlert.blogPostSlug!;
+                      setOpenedNewsAlert(null);
+                      setOpenedBlogPost(null);
+                      navigateTo({
+                        surface: 'public',
+                        publicPage: 'blog',
+                        portal: 'super-admin',
+                        entry: 'admin',
+                        branchCode: 'MAIN',
+                        blogPostSlug: slug,
+                      });
+                    }}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
+                  >
+                    Open Full Page in Blog
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenedNewsAlert(null);
+                    setOpenedBlogPost(null);
+                  }}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
       <OfflineIndicator />
     </div>

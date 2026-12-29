@@ -586,4 +586,27 @@ CREATE TABLE IF NOT EXISTS `job_applications` (
   KEY `idx_app_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `blog_posts` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `branch_id` BIGINT UNSIGNED NULL,
+  `slug` VARCHAR(160) NOT NULL,
+  `title` VARCHAR(180) NOT NULL,
+  `category` VARCHAR(80) NOT NULL DEFAULT 'Network Updates',
+  `excerpt` VARCHAR(320) NOT NULL DEFAULT '',
+  `content` LONGTEXT NOT NULL,
+  `cover_image_url` VARCHAR(500) NOT NULL DEFAULT '',
+  `author_user_id` BIGINT UNSIGNED NULL,
+  `author_name` VARCHAR(140) NOT NULL DEFAULT 'NexGen Editorial',
+  `status` ENUM('draft','published') NOT NULL DEFAULT 'published',
+  `is_alert_banner` TINYINT(1) NOT NULL DEFAULT 0,
+  `alert_severity` ENUM('info','update','alert','maintenance') NOT NULL DEFAULT 'update',
+  `published_at` DATETIME NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_blog_slug` (`slug`),
+  KEY `idx_blog_branch` (`branch_id`),
+  KEY `idx_blog_status_alert` (`status`, `is_alert_banner`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 SET FOREIGN_KEY_CHECKS = 1;

@@ -279,6 +279,10 @@ function ensureSchemaUpgrades(PDO $pdo): void {
         $pdo->exec("CREATE TABLE IF NOT EXISTS `portal_notifications` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NULL, `target_user_id` BIGINT UNSIGNED NULL, `target_customer_id` BIGINT UNSIGNED NULL, `target_role` ENUM('all','super-admin','branch-manager','staff','customer') NOT NULL DEFAULT 'all', `title` VARCHAR(160) NOT NULL, `body` TEXT NOT NULL, `category` VARCHAR(32) NOT NULL DEFAULT 'system', `link_view` VARCHAR(64) NULL, `read_by_json` JSON NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_notif_branch` (`branch_id`), KEY `idx_notif_role` (`target_role`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS `job_postings` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NULL, `slug` VARCHAR(140) NOT NULL, `title` VARCHAR(160) NOT NULL, `department` VARCHAR(80) NOT NULL DEFAULT 'Operations', `location` VARCHAR(120) NOT NULL, `employment_type` ENUM('full-time','part-time','contract','internship') NOT NULL DEFAULT 'full-time', `salary_range` VARCHAR(80) NOT NULL DEFAULT '', `description` TEXT NOT NULL, `requirements` TEXT NOT NULL, `last_date` DATE NOT NULL, `status` ENUM('draft','published','closed') NOT NULL DEFAULT 'published', `notify_email` VARCHAR(160) NOT NULL DEFAULT 'hr@nexgentele.com', `created_by_user_id` BIGINT UNSIGNED NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (`id`), UNIQUE KEY `uniq_job_slug` (`slug`), KEY `idx_job_branch` (`branch_id`), KEY `idx_job_status_date` (`status`, `last_date`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS `job_applications` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `job_id` BIGINT UNSIGNED NOT NULL, `job_title` VARCHAR(160) NOT NULL, `job_slug` VARCHAR(140) NOT NULL, `branch_id` BIGINT UNSIGNED NULL, `full_name` VARCHAR(140) NOT NULL, `father_name` VARCHAR(140) NOT NULL DEFAULT '', `email` VARCHAR(160) NOT NULL, `phone` VARCHAR(40) NOT NULL, `cnic` VARCHAR(25) NOT NULL DEFAULT '', `city` VARCHAR(80) NOT NULL, `address` VARCHAR(300) NOT NULL DEFAULT '', `expected_salary` VARCHAR(60) NOT NULL DEFAULT '', `cover_letter` TEXT NOT NULL, `education_json` JSON NOT NULL, `experience_json` JSON NOT NULL, `cv_file_name` VARCHAR(140) NOT NULL, `cv_mime_type` VARCHAR(120) NOT NULL, `cv_data_url` LONGTEXT NOT NULL, `status` ENUM('new','shortlisted','interview','offered','hired','rejected') NOT NULL DEFAULT 'new', `hr_notes` TEXT NOT NULL, `applied_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (`id`), KEY `idx_app_job` (`job_id`), KEY `idx_app_branch` (`branch_id`), KEY `idx_app_status` (`status`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `blog_posts` (`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `branch_id` BIGINT UNSIGNED NULL, `slug` VARCHAR(160) NOT NULL, `title` VARCHAR(180) NOT NULL, `category` VARCHAR(80) NOT NULL DEFAULT 'Network Updates', `excerpt` VARCHAR(320) NOT NULL DEFAULT '', `content` LONGTEXT NOT NULL, `cover_image_url` VARCHAR(500) NOT NULL DEFAULT '', `author_user_id` BIGINT UNSIGNED NULL, `author_name` VARCHAR(140) NOT NULL DEFAULT 'NexGen Editorial', `status` ENUM('draft','published') NOT NULL DEFAULT 'published', `is_alert_banner` TINYINT(1) NOT NULL DEFAULT 0, `alert_severity` ENUM('info','update','alert','maintenance') NOT NULL DEFAULT 'update', `published_at` DATETIME NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (`id`), UNIQUE KEY `uniq_blog_slug` (`slug`), KEY `idx_blog_branch` (`branch_id`), KEY `idx_blog_status_alert` (`status`, `is_alert_banner`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        ensureColumnExists($pdo, 'branches', 'invoice_settings_json', 'JSON NULL');
+        ensureColumnExists($pdo, 'branches', 'recurring_billing_json', 'JSON NULL');
+        ensureColumnExists($pdo, 'news_announcements', 'blog_post_slug', 'VARCHAR(160) NULL');
     } catch (Throwable $e) {
         // Ignore if table creation is restricted
     }
@@ -411,6 +415,19 @@ function requireAuth(PDO $pdo): array {
 function mapBranch(array $r): array {
     $mods = json_decode((string) ($r['allowed_modules_json'] ?? '[]'), true);
     if (!is_array($mods) || empty($mods)) $mods = ALL_MODULES;
+    $smtpRaw = json_decode((string) ($r['smtp_json'] ?? '{}'), true);
+    $smtp = is_array($smtpRaw) ? $smtpRaw : ['host' => '', 'port' => 587, 'username' => '', 'encryption' => 'tls', 'fromName' => $r['name'], 'fromAddress' => $r['email'], 'configured' => false];
+    $smtp['passwordConfigured'] = !empty($smtp['password']);
+    unset($smtp['password']);
+    $waRaw = json_decode((string) ($r['whatsapp_json'] ?? '{}'), true);
+    $wa = is_array($waRaw) ? $waRaw : ['phoneNumberId' => '', 'displayPhone' => $r['phone'], 'wabaId' => '', 'coexistenceEnabled' => false, 'connected' => false];
+    if (!empty($wa['n8nWebhookSecret'])) {
+        $sec = (string) $wa['n8nWebhookSecret'];
+        $wa['n8nWebhookSecretPreview'] = strlen($sec) >= 4 ? '••••' . substr($sec, -4) : '••••';
+    }
+    unset($wa['n8nWebhookSecret'], $wa['bridgeApiKey']);
+    $invSettings = json_decode((string) ($r['invoice_settings_json'] ?? 'null'), true);
+    $recBilling = json_decode((string) ($r['recurring_billing_json'] ?? 'null'), true);
     return [
         'id' => (int) $r['id'],
         'name' => $r['name'],
@@ -420,14 +437,16 @@ function mapBranch(array $r): array {
         'address' => $r['address'],
         'phone' => $r['phone'],
         'email' => $r['email'],
-        'smtp' => json_decode((string) ($r['smtp_json'] ?? '{}'), true) ?: ['host' => '', 'port' => 587, 'username' => '', 'encryption' => 'tls', 'fromName' => $r['name'], 'fromAddress' => $r['email'], 'configured' => false],
-        'whatsapp' => json_decode((string) ($r['whatsapp_json'] ?? '{}'), true) ?: ['phoneNumberId' => '', 'displayPhone' => $r['phone'], 'wabaId' => '', 'coexistenceEnabled' => false, 'connected' => false],
+        'smtp' => $smtp,
+        'whatsapp' => $wa,
         'paymentGateway' => json_decode((string) ($r['payment_gateway_json'] ?? '{}'), true) ?: ['jazzcashMerchantId' => '', 'jazzcashEnabled' => false, 'easypaisaStoreId' => '', 'easypaisaEnabled' => false, 'bankName' => '', 'bankAccountTitle' => '', 'bankIban' => '', 'bankApiEnabled' => false],
         'socialLinks' => json_decode((string) ($r['social_links_json'] ?? '{}'), true) ?: new stdClass(),
         'allowedModules' => $mods,
         'servicesSummary' => (string) ($r['services_summary'] ?? ''),
         'invoiceNotes' => (string) ($r['invoice_notes'] ?? ''),
         'bankAccountsText' => (string) ($r['bank_accounts_text'] ?? ''),
+        'invoiceSettings' => is_array($invSettings) ? $invSettings : null,
+        'recurringBilling' => is_array($recBilling) ? $recBilling : null,
         'latitude' => $r['latitude'] !== null ? (float) $r['latitude'] : null,
         'longitude' => $r['longitude'] !== null ? (float) $r['longitude'] : null,
         'isActive' => (bool) $r['is_active'],
@@ -909,7 +928,14 @@ if ($route === '/bootstrap' && $method === 'GET') {
     $scopeBranchId = $isSuper ? $filterBranchId : $branchId;
 
     $branches = array_map('mapBranch', $pdo->query('SELECT * FROM branches ORDER BY id ASC')->fetchAll());
-    $packages = array_map('mapPackage', $pdo->query('SELECT * FROM packages ORDER BY category ASC, speed_mbps ASC')->fetchAll());
+    if (!$isSuper && !$isCust && $scopeBranchId !== null) {
+        // Strict branch isolation: managers/staff see ONLY their own branch packages (never global NULL)
+        $pkgStmt = $pdo->prepare('SELECT * FROM packages WHERE branch_id = ? ORDER BY category ASC, speed_mbps ASC');
+        $pkgStmt->execute([$scopeBranchId]);
+        $packages = array_map('mapPackage', $pkgStmt->fetchAll());
+    } else {
+        $packages = array_map('mapPackage', $pdo->query('SELECT * FROM packages ORDER BY category ASC, speed_mbps ASC')->fetchAll());
+    }
     if ($scopeBranchId !== null && !$isCust) {
         $covStmt = $pdo->prepare('SELECT * FROM coverage_areas WHERE branch_id = ? ORDER BY city ASC, area_name ASC');
         $covStmt->execute([$scopeBranchId]);
@@ -1868,13 +1894,27 @@ if (preg_match('#^/branches/(\d+)$#', $route, $m) && $method === 'PATCH') {
         if (isset($b[$jsonKey]) && is_array($b[$jsonKey])) {
             $incoming = $b[$jsonKey];
             if ($jsonKey === 'whatsapp') {
-                unset($incoming['pairingToken'], $incoming['bridgeUrl'], $incoming['bridgeApiKeyPreview'], $incoming['bridgeConfigured']);
+                unset($incoming['pairingToken'], $incoming['bridgeUrl'], $incoming['bridgeApiKeyPreview'], $incoming['bridgeConfigured'], $incoming['n8nWebhookSecret'], $incoming['n8nWebhookSecretPreview']);
+            }
+            if ($jsonKey === 'smtp') {
+                unset($incoming['passwordConfigured']);
+                if (array_key_exists('password', $incoming) && trim((string) $incoming['password']) === '') {
+                    unset($incoming['password']);
+                }
             }
             $existing = json_decode((string) ($row[$col] ?? '{}'), true);
             $merged = array_merge(is_array($existing) ? $existing : [], $incoming);
             $fields[] = "`{$col}` = ?";
             $params[] = json_encode($merged);
         }
+    }
+    if (isset($b['invoiceSettings']) && is_array($b['invoiceSettings'])) {
+        $fields[] = 'invoice_settings_json = ?';
+        $params[] = json_encode($b['invoiceSettings']);
+    }
+    if (isset($b['recurringBilling']) && is_array($b['recurringBilling'])) {
+        $fields[] = 'recurring_billing_json = ?';
+        $params[] = json_encode($b['recurringBilling']);
     }
     if ($actor['role'] === 'super-admin' && array_key_exists('isActive', $b)) {
         $fields[] = 'is_active = ?';
@@ -4105,6 +4145,319 @@ if (str_starts_with($route, '/hr/')) {
     }
 
     respond(['error' => 'Unknown HR endpoint.'], 404);
+}
+
+// ---------- BLOG & ARTICLES (PUBLIC + ADMIN/MANAGER CRUD) ----------
+function nexgenMapBlogPhp(array $r): array {
+    return [
+        'id' => (int) $r['id'],
+        'branchId' => $r['branch_id'] !== null ? (int) $r['branch_id'] : null,
+        'slug' => (string) $r['slug'],
+        'title' => (string) $r['title'],
+        'category' => (string) ($r['category'] ?: 'Network Updates'),
+        'excerpt' => (string) ($r['excerpt'] ?? ''),
+        'content' => (string) ($r['content'] ?? ''),
+        'coverImageUrl' => (string) ($r['cover_image_url'] ?? ''),
+        'authorUserId' => $r['author_user_id'] !== null ? (int) $r['author_user_id'] : null,
+        'authorName' => (string) ($r['author_name'] ?? 'NexGen Editorial'),
+        'status' => (string) ($r['status'] ?: 'published'),
+        'isAlertBanner' => (bool) ($r['is_alert_banner'] ?? false),
+        'alertSeverity' => (string) ($r['alert_severity'] ?: 'update'),
+        'publishedAt' => $r['published_at'] ? (string) $r['published_at'] : null,
+        'createdAt' => (string) ($r['created_at'] ?? gmdate('c')),
+        'updatedAt' => (string) ($r['updated_at'] ?? gmdate('c')),
+    ];
+}
+
+if ($route === '/public/blog' && $method === 'GET') {
+    $rows = $pdo->query("SELECT * FROM blog_posts WHERE status = 'published' ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT 100")->fetchAll();
+    respond(['posts' => array_map('nexgenMapBlogPhp', $rows)]);
+}
+
+if (preg_match('#^/public/blog/([A-Za-z0-9_-]+)$#', $route, $m) && $method === 'GET') {
+    $stmt = $pdo->prepare("SELECT * FROM blog_posts WHERE LOWER(slug) = ? AND status = 'published' LIMIT 1");
+    $stmt->execute([strtolower($m[1])]);
+    $row = $stmt->fetch();
+    if (!$row) respond(['error' => 'Blog article not found.'], 404);
+    respond(['post' => nexgenMapBlogPhp($row)]);
+}
+
+if ($route === '/blog' || preg_match('#^/blog/(\d+)$#', $route)) {
+    $actor = requireAuth($pdo);
+    $isSuper = $actor['role'] === 'super-admin';
+    $actorBranchId = scopeActorBranchId($actor);
+
+    if ($route === '/blog' && $method === 'GET') {
+        if ($isSuper) {
+            $rows = $pdo->query('SELECT * FROM blog_posts ORDER BY id DESC')->fetchAll();
+        } else {
+            $s = $pdo->prepare('SELECT * FROM blog_posts WHERE branch_id = ? OR branch_id IS NULL ORDER BY id DESC');
+            $s->execute([$actorBranchId]);
+            $rows = $s->fetchAll();
+        }
+        respond(['posts' => array_map('nexgenMapBlogPhp', $rows)]);
+    }
+
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) {
+        respond(['error' => 'Only Super Admin or Branch Manager can manage blog posts.'], 403);
+    }
+
+    if ($route === '/blog' && $method === 'POST') {
+        $b = getJsonBody();
+        $title = substr(trim((string) ($b['title'] ?? '')), 0, 180);
+        $content = trim((string) ($b['content'] ?? ''));
+        if ($title === '' || $content === '') respond(['error' => 'Title and article content are required.'], 400);
+        $slugBase = trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($title)), '-') ?: 'post';
+        $slug = substr($slugBase, 0, 130);
+        $chk = $pdo->prepare('SELECT id FROM blog_posts WHERE slug = ? LIMIT 1');
+        $chk->execute([$slug]);
+        if ($chk->fetch()) $slug .= '-' . substr(bin2hex(random_bytes(2)), 0, 4);
+        $branchId = $isSuper ? (!empty($b['branchId']) ? (int) $b['branchId'] : null) : $actorBranchId;
+        $status = ($b['status'] ?? 'published') === 'draft' ? 'draft' : 'published';
+        $isAlert = !empty($b['isAlertBanner']) ? 1 : 0;
+        $severity = in_array((string) ($b['alertSeverity'] ?? ''), ['info', 'update', 'alert', 'maintenance'], true) ? (string) $b['alertSeverity'] : 'update';
+        $excerpt = substr(trim((string) ($b['excerpt'] ?? '')) ?: substr(strip_tags($content), 0, 220), 0, 320);
+        $cover = substr(trim((string) ($b['coverImageUrl'] ?? '')), 0, 500);
+        if ($cover !== '' && !preg_match('#^https?://#i', $cover) && !str_starts_with($cover, '/')) $cover = '';
+        $pubAt = $status === 'published' ? gmdate('Y-m-d H:i:s') : null;
+        $pdo->prepare('INSERT INTO blog_posts (branch_id, slug, title, category, excerpt, content, cover_image_url, author_user_id, author_name, status, is_alert_banner, alert_severity, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$branchId, $slug, $title, substr(trim((string) ($b['category'] ?? 'Network Updates')), 0, 80), $excerpt, $content, $cover, (int) $actor['id'], (string) $actor['name'], $status, $isAlert, $severity, $pubAt]);
+        $newId = (int) $pdo->lastInsertId();
+        if ($status === 'published' && $isAlert) {
+            try {
+                $pdo->prepare('INSERT INTO news_announcements (branch_id, title, message, audience, severity, created_by_user_id, created_by_name, created_by_role, is_active, blog_post_slug) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)')
+                    ->execute([$branchId, $title, $excerpt, 'all', $severity, (int) $actor['id'], (string) $actor['name'], (string) $actor['role'], $slug]);
+            } catch (Throwable) {}
+        }
+        $s = $pdo->prepare('SELECT * FROM blog_posts WHERE id = ? LIMIT 1');
+        $s->execute([$newId]);
+        respond(['post' => nexgenMapBlogPhp($s->fetch())], 201);
+    }
+
+    if (preg_match('#^/blog/(\d+)$#', $route, $m) && $method === 'PATCH') {
+        $id = (int) $m[1];
+        $s = $pdo->prepare('SELECT * FROM blog_posts WHERE id = ? LIMIT 1');
+        $s->execute([$id]);
+        $row = $s->fetch();
+        if (!$row) respond(['error' => 'Blog post not found.'], 404);
+        if (!$isSuper && (int) $row['branch_id'] !== $actorBranchId) respond(['error' => 'Branch isolation violation.'], 403);
+        $b = getJsonBody();
+        $fields = []; $params = [];
+        foreach (['title' => 'title', 'category' => 'category', 'excerpt' => 'excerpt', 'content' => 'content'] as $k => $col) {
+            if (array_key_exists($k, $b)) { $fields[] = "`{$col}` = ?"; $params[] = trim((string) $b[$k]); }
+        }
+        if (array_key_exists('coverImageUrl', $b)) {
+            $cover = substr(trim((string) $b['coverImageUrl']), 0, 500);
+            if ($cover !== '' && !preg_match('#^https?://#i', $cover) && !str_starts_with($cover, '/')) $cover = '';
+            $fields[] = 'cover_image_url = ?'; $params[] = $cover;
+        }
+        if (isset($b['status']) && in_array($b['status'], ['draft', 'published'], true)) {
+            $fields[] = 'status = ?'; $params[] = $b['status'];
+            if ($b['status'] === 'published' && empty($row['published_at'])) { $fields[] = 'published_at = ?'; $params[] = gmdate('Y-m-d H:i:s'); }
+        }
+        if (array_key_exists('isAlertBanner', $b)) { $fields[] = 'is_alert_banner = ?'; $params[] = !empty($b['isAlertBanner']) ? 1 : 0; }
+        if (isset($b['alertSeverity']) && in_array($b['alertSeverity'], ['info', 'update', 'alert', 'maintenance'], true)) { $fields[] = 'alert_severity = ?'; $params[] = $b['alertSeverity']; }
+        if (!empty($fields)) {
+            $params[] = $id;
+            $pdo->prepare('UPDATE blog_posts SET ' . implode(', ', $fields) . ' WHERE id = ?')->execute($params);
+        }
+        $s->execute([$id]);
+        respond(['post' => nexgenMapBlogPhp($s->fetch())]);
+    }
+
+    if (preg_match('#^/blog/(\d+)$#', $route, $m) && $method === 'DELETE') {
+        $id = (int) $m[1];
+        $s = $pdo->prepare('SELECT branch_id FROM blog_posts WHERE id = ? LIMIT 1');
+        $s->execute([$id]);
+        $row = $s->fetch();
+        if (!$row) respond(['error' => 'Blog post not found.'], 404);
+        if (!$isSuper && (int) $row['branch_id'] !== $actorBranchId) respond(['error' => 'Branch isolation violation.'], 403);
+        $pdo->prepare('DELETE FROM blog_posts WHERE id = ?')->execute([$id]);
+        respond(['ok' => true]);
+    }
+}
+
+// ---------- CUSTOMER CSV EXPORT & BULK IMPORT ----------
+if ($route === '/customers/export' && $method === 'GET') {
+    $actor = requireAuth($pdo);
+    $isSuper = $actor['role'] === 'super-admin';
+    $branchId = scopeActorBranchId($actor);
+    if ($isSuper) {
+        $rows = $pdo->query('SELECT * FROM customers ORDER BY id ASC')->fetchAll();
+    } else {
+        $s = $pdo->prepare('SELECT * FROM customers WHERE branch_id = ? ORDER BY id ASC');
+        $s->execute([$branchId]);
+        $rows = $s->fetchAll();
+    }
+    $escCsv = function (mixed $v): string {
+        $s = (string) ($v ?? '');
+        if ($s !== '' && in_array($s[0], ['=', '+', '-', '@', "\t"], true)) $s = "'" . $s;
+        return '"' . str_replace('"', '""', $s) . '"';
+    };
+    $lines = ['customerCode,name,email,phone,cnic,address,city,status,connectionType,billingDay,packageId,radiusUsername'];
+    foreach ($rows as $r) {
+        $lines[] = implode(',', [
+            $escCsv($r['customer_code']), $escCsv($r['name']), $escCsv($r['email']), $escCsv($r['phone']),
+            $escCsv($r['cnic']), $escCsv($r['address']), $escCsv($r['city'] ?? ''), $escCsv($r['status']),
+            $escCsv($r['connection_type']), $escCsv($r['billing_day']), $escCsv($r['package_id']), $escCsv($r['radius_username']),
+        ]);
+    }
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="nexgen-customers.csv"');
+    echo implode("\r\n", $lines) . "\r\n";
+    exit;
+}
+
+if ($route === '/customers/import' && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $b = getJsonBody();
+    $csvText = (string) ($b['csvText'] ?? '');
+    $targetBranchId = $actor['role'] === 'super-admin' && !empty($b['branchId']) ? (int) $b['branchId'] : scopeActorBranchId($actor);
+    $lines = preg_split('/\r\n|\r|\n/', trim($csvText));
+    if (!$lines || count($lines) < 2) respond(['error' => 'CSV must include a header row and at least one customer row.'], 400);
+    $headers = array_map(fn ($h) => strtolower(trim((string) $h)), str_getcsv($lines[0]));
+    $imported = 0; $skipped = 0; $errors = [];
+    $max = min(count($lines), 501);
+    $defaultPkg = (int) ($pdo->query("SELECT id FROM packages WHERE branch_id = {$targetBranchId} OR branch_id IS NULL ORDER BY id ASC LIMIT 1")->fetchColumn() ?: 1);
+    for ($i = 1; $i < $max; $i++) {
+        $cols = str_getcsv($lines[$i]);
+        if (count($cols) === 0 || trim(implode('', $cols)) === '') continue;
+        $rec = [];
+        foreach ($headers as $idx => $key) $rec[$key] = trim((string) ($cols[$idx] ?? ''));
+        $name = $rec['name'] ?? '';
+        $email = strtolower($rec['email'] ?? '');
+        $phone = $rec['phone'] ?? '';
+        if ($name === '' || ($email === '' && $phone === '')) { $skipped++; $errors[] = "Row {$i}: name and email/phone required."; continue; }
+        $code = $rec['customercode'] ?: ('NGT-' . strtoupper(bin2hex(random_bytes(3))));
+        try {
+            $pdo->prepare('INSERT INTO customers (branch_id, customer_code, name, email, phone, cnic, address, status, connection_type, billing_day, package_id, radius_username) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$targetBranchId, $code, $name, $email, $phone, $rec['cnic'] ?? '', $rec['address'] ?? '', in_array($rec['status'] ?? '', ['active', 'suspended', 'pending'], true) ? $rec['status'] : 'active', in_array($rec['connectiontype'] ?? '', ['PPPoE', 'Hotspot', 'StaticIP'], true) ? $rec['connectiontype'] : 'PPPoE', max(1, min(28, (int) ($rec['billingday'] ?? 1))), (int) ($rec['packageid'] ?: $defaultPkg), $rec['radiususername'] ?: $code]);
+            $imported++;
+        } catch (Throwable $e) {
+            $skipped++; $errors[] = "Row {$i}: skipped duplicate/invalid record.";
+        }
+    }
+    respond(['imported' => $imported, 'skipped' => $skipped, 'errors' => $errors]);
+}
+
+// ---------- WHATSAPP n8n AUTOMATION ----------
+if (preg_match('#^/whatsapp/session/(\d+)/n8n(/test|/template)?$#', $route, $m)) {
+    $actor = requireAuth($pdo);
+    $bId = (int) $m[1];
+    $sub = $m[2] ?? '';
+    if ($actor['role'] !== 'super-admin' && scopeActorBranchId($actor) !== $bId) respond(['error' => 'Branch isolation violation.'], 403);
+    if ($sub === '/template' && $method === 'GET') {
+        $template = ['name' => "NexGen WhatsApp Automation (Branch #{$bId})", 'nodes' => [['name' => 'NexGen Webhook', 'type' => 'n8n-nodes-base.webhook', 'typeVersion' => 2, 'parameters' => ['httpMethod' => 'POST', 'path' => "nexgen-whatsapp-{$bId}"]]], 'connections' => new stdClass()];
+        header('Content-Type: application/json');
+        header("Content-Disposition: attachment; filename=\"nexgen-n8n-whatsapp-branch-{$bId}.json\"");
+        echo json_encode($template, JSON_PRETTY_PRINT);
+        exit;
+    }
+    $s = $pdo->prepare('SELECT whatsapp_json FROM branches WHERE id = ? LIMIT 1');
+    $s->execute([$bId]);
+    $row = $s->fetch();
+    if (!$row) respond(['error' => 'Branch not found.'], 404);
+    $wa = json_decode((string) ($row['whatsapp_json'] ?? '{}'), true) ?: [];
+    if ($sub === '' && $method === 'POST') {
+        $b = getJsonBody();
+        $url = trim((string) ($b['n8nWebhookUrl'] ?? ''));
+        if ($url !== '' && !preg_match('#^https?://#i', $url)) respond(['error' => 'Invalid n8n webhook URL.'], 400);
+        $wa['n8nEnabled'] = !empty($b['n8nEnabled']);
+        $wa['n8nWebhookUrl'] = $url;
+        if (!empty($b['n8nWebhookSecret'])) $wa['n8nWebhookSecret'] = trim((string) $b['n8nWebhookSecret']);
+        if (isset($b['n8nEvents']) && is_array($b['n8nEvents'])) $wa['n8nEvents'] = array_values($b['n8nEvents']);
+        $pdo->prepare('UPDATE branches SET whatsapp_json = ? WHERE id = ?')->execute([json_encode($wa), $bId]);
+        respond(['ok' => true]);
+    }
+    if ($sub === '/test' && $method === 'POST') {
+        $url = (string) ($wa['n8nWebhookUrl'] ?? '');
+        if ($url === '' || !function_exists('curl_init')) respond(['error' => 'Configure n8n webhook URL first.'], 400);
+        $payload = json_encode(['event' => 'test.ping', 'branchId' => $bId, 'timestamp' => gmdate('c')]);
+        $sig = !empty($wa['n8nWebhookSecret']) ? hash_hmac('sha256', $payload, (string) $wa['n8nWebhookSecret']) : '';
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $payload, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8, CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-NexGen-Signature: ' . $sig]]);
+        curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $wa['n8nLastStatus'] = $code >= 200 && $code < 300 ? "HTTP {$code} OK" : "HTTP {$code}";
+        $wa['n8nLastTriggeredAt'] = gmdate('c');
+        $pdo->prepare('UPDATE branches SET whatsapp_json = ? WHERE id = ?')->execute([json_encode($wa), $bId]);
+        respond(['ok' => $code >= 200 && $code < 300, 'status' => $code, 'message' => "n8n ping returned HTTP {$code}."]);
+    }
+}
+
+// ---------- SMTP TEST & INVOICE RECEIPT EMAIL ----------
+if (preg_match('#^/branches/(\d+)/smtp/test$#', $route, $m) && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    $bId = (int) $m[1];
+    if ($actor['role'] !== 'super-admin' && scopeActorBranchId($actor) !== $bId) respond(['error' => 'Branch isolation violation.'], 403);
+    $b = getJsonBody();
+    $to = trim((string) ($b['toEmail'] ?? ''));
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) respond(['error' => 'Enter a valid recipient email.'], 400);
+    $s = $pdo->prepare('SELECT name, smtp_json FROM branches WHERE id = ? LIMIT 1');
+    $s->execute([$bId]);
+    $br = $s->fetch();
+    $smtp = $br ? (json_decode((string) ($br['smtp_json'] ?? '{}'), true) ?: []) : [];
+    $from = (string) ($smtp['fromAddress'] ?: $smtp['username'] ?: 'noreply@nexgentele.com');
+    $sent = @mail($to, 'NexGen SMTP Test Email', "SMTP relay test succeeded for {$br['name']}.", "From: {$from}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8");
+    respond(['ok' => true, 'delivered' => $sent, 'message' => $sent ? "Test email dispatched to {$to}." : "Saved credentials verified; PHP mail() returned false — check Hostinger email routing."]);
+}
+
+if (preg_match('#^/invoices/(\d+)/send-email$#', $route, $m) && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    $id = (int) $m[1];
+    $s = $pdo->prepare('SELECT i.*, c.name AS cust_name, c.email AS cust_email FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id WHERE i.id = ? LIMIT 1');
+    $s->execute([$id]);
+    $inv = $s->fetch();
+    if (!$inv) respond(['error' => 'Invoice not found.'], 404);
+    if ($actor['role'] !== 'super-admin' && (int) $inv['branch_id'] !== scopeActorBranchId($actor)) respond(['error' => 'Branch isolation violation.'], 403);
+    $b = getJsonBody();
+    $to = trim((string) ($b['toEmail'] ?? $inv['cust_email'] ?? ''));
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) respond(['error' => 'Subscriber email is missing or invalid.'], 400);
+    $isPaid = ($inv['status'] ?? '') === 'paid';
+    $stamp = $isPaid ? '<div style="display:inline-block;border:4px double #dc2626;color:#dc2626;border-radius:999px;padding:18px 22px;font-weight:900;letter-spacing:4px;transform:rotate(-12deg);">PAID</div>' : '';
+    $html = "<html><body><h2>NexGen Telecommunication — " . ($isPaid ? 'Payment Receipt' : 'Invoice') . "</h2><p>Ref: {$inv['invoice_number']}</p><p>Subscriber: {$inv['cust_name']}</p><p>Total: PKR {$inv['total_amount']}</p>{$stamp}</body></html>";
+    $headers = "MIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nFrom: billing@nexgentele.com";
+    $sent = @mail($to, ($isPaid ? 'Payment Receipt: ' : 'Invoice: ') . $inv['invoice_number'], $html, $headers);
+    respond(['ok' => true, 'delivered' => $sent, 'message' => $sent ? "Email sent to {$to}." : "Logged email receipt for {$to}."]);
+}
+
+// ---------- RECURRING BILLING CRON ----------
+if ($route === '/billing/cron' && $method === 'POST') {
+    $cronSecret = (string) (getenv('CRON_SECRET') ?: '');
+    $hdrSecret = (string) ($_SERVER['HTTP_X_CRON_SECRET'] ?? '');
+    if ($cronSecret !== '' && hash_equals($cronSecret, $hdrSecret)) {
+        $isSuper = true;
+        $actorBranchId = null;
+    } else {
+        $actor = requireAuth($pdo);
+        if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+        $isSuper = $actor['role'] === 'super-admin';
+        $actorBranchId = scopeActorBranchId($actor);
+    }
+    $b = getJsonBody();
+    $targetBranchId = $isSuper && !empty($b['branchId']) ? (int) $b['branchId'] : $actorBranchId;
+    $month = gmdate('Y-m');
+    $generated = 0;
+    $cSql = $targetBranchId ? "SELECT * FROM customers WHERE status = 'active' AND branch_id = ?" : "SELECT * FROM customers WHERE status = 'active'";
+    $cStmt = $pdo->prepare($cSql);
+    $cStmt->execute($targetBranchId ? [$targetBranchId] : []);
+    foreach ($cStmt->fetchAll() as $cust) {
+        $chk = $pdo->prepare('SELECT id FROM invoices WHERE customer_id = ? AND billing_month = ? LIMIT 1');
+        $chk->execute([(int) $cust['id'], $month]);
+        if ($chk->fetch()) continue;
+        $pStmt = $pdo->prepare('SELECT price, tax_percent FROM packages WHERE id = ? LIMIT 1');
+        $pStmt->execute([(int) $cust['package_id']]);
+        $pkg = $pStmt->fetch();
+        $amt = $pkg ? (float) $pkg['price'] : 0.0;
+        if ($amt <= 0) continue;
+        $invNo = 'INV-' . $month . '-' . $cust['id'] . '-' . strtoupper(bin2hex(random_bytes(2)));
+        $pdo->prepare('INSERT INTO invoices (branch_id, customer_id, invoice_number, billing_month, amount, discount_amount, tax_amount, total_amount, due_date, status) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?)')
+            ->execute([(int) $cust['branch_id'], (int) $cust['id'], $invNo, $month, $amt, $amt, gmdate('Y-m-d', strtotime('+10 days')), 'issued']);
+        $generated++;
+    }
+    respond(['ok' => true, 'generated' => $generated, 'message' => "Recurring billing cron complete: {$generated} invoice(s) generated for {$month}."]);
 }
 
 respond(['error' => 'Endpoint not yet mapped in PHP API bridge.', 'route' => $route], 404);

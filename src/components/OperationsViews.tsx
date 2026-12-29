@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   CheckSquare,
   Clock,
+  Download,
+  FileSpreadsheet,
   FileText,
   MapPin,
   MessageSquare,
@@ -13,11 +15,13 @@ import {
   Send,
   Square,
   Trash2,
+  Upload,
   UserCheck,
   UserPlus,
   XCircle,
 } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, getAuthToken } from '../api/client';
+import { buildCustomerExampleCsv, parseCsvRecords } from '../shared/csv';
 import {
   formatCurrencyPKR,
   generateRandomPrefixedUserId,
@@ -60,6 +64,17 @@ export const CustomersView: React.FC<{
   const [page, setPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
   const [showNcrModal, setShowNcrModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importCsvText, setImportCsvText] = useState('');
+  const [importBranchId, setImportBranchId] = useState<number>(
+    activeUser.branchId ?? branches[0]?.id ?? 1
+  );
+  const [importBusy, setImportBusy] = useState(false);
+  const [importResult, setImportResult] = useState<{
+    imported: number;
+    skipped: number;
+    errors: string[];
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [form, setForm] = useState({
     branchId: activeUser.branchId ?? branches[0]?.id ?? 1,
@@ -276,6 +291,67 @@ export const CustomersView: React.FC<{
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              const csv = buildCustomerExampleCsv();
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = 'nexgen-customers-example.csv';
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+            title="Download sample CSV template for bulk customer import"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" /> Example CSV
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const token = getAuthToken();
+                const headers: Record<string, string> = {};
+                if (token) {
+                  headers.Authorization = `Bearer ${token}`;
+                  headers['X-Auth-Token'] = token;
+                }
+                const res = await fetch('/api/customers/export', {
+                  headers,
+                  credentials: 'same-origin',
+                });
+                if (!res.ok) throw new Error('Unable to export customers.');
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `nexgen-customers-${new Date().toISOString().slice(0, 10)}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+                setNotice('Exported customers CSV successfully.');
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Export failed.');
+              }
+            }}
+            className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => {
+                setImportResult(null);
+                setImportCsvText('');
+                setShowImportModal(true);
+              }}
+              className="px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5" /> Import CSV
+            </button>
+          )}
           {canOnboardNcr && (
             <button
               type="button"
@@ -296,6 +372,154 @@ export const CustomersView: React.FC<{
           )}
         </div>
       </div>
+
+      {showImportModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Bulk Import Customers CSV"
+        >
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                Bulk Import Customers (CSV)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Upload a CSV matching our example template (max 500 rows). Duplicate emails or customer
+              codes are skipped safely without overwriting existing subscribers.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              {activeUser.role === 'super-admin' && (
+                <select
+                  aria-label="Target branch for import"
+                  value={importBranchId}
+                  onChange={(e) => setImportBranchId(Number(e.target.value))}
+                  className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      Target Branch: {b.name} ({b.prefix})
+                    </option>
+                  ))}
+                </select>
+              )}
+              <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg cursor-pointer hover:bg-blue-100">
+                <Upload className="w-3.5 h-3.5" /> Choose CSV File
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const text = await file.text();
+                    setImportCsvText(text);
+                    setImportResult(null);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  const csv = buildCustomerExampleCsv();
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'nexgen-customers-example.csv';
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+              >
+                Download Example CSV
+              </button>
+            </div>
+            <textarea
+              rows={6}
+              value={importCsvText}
+              onChange={(e) => setImportCsvText(e.target.value)}
+              placeholder="Or paste CSV content here (header row + customer rows)..."
+              className="w-full px-3 py-2 text-[11px] font-mono border border-slate-300 rounded-lg bg-slate-50"
+            />
+            {importCsvText.trim() && (() => {
+              const previewRows = parseCsvRecords(importCsvText);
+              return (
+                <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  Detected <strong>{previewRows.rows.length}</strong> data row(s) ready to import.
+                </div>
+              );
+            })()}
+            {importResult && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs space-y-1">
+                <div className="font-bold text-emerald-900">
+                  Import complete: {importResult.imported} imported · {importResult.skipped} skipped
+                </div>
+                {importResult.errors.length > 0 && (
+                  <ul className="list-disc pl-4 text-red-700 max-h-24 overflow-y-auto">
+                    {importResult.errors.slice(0, 12).map((msg, i) => (
+                      <li key={i}>{msg}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={importBusy || !importCsvText.trim()}
+                onClick={async () => {
+                  setImportBusy(true);
+                  setImportResult(null);
+                  try {
+                    const res = await apiRequest<{
+                      imported: number;
+                      skipped: number;
+                      errors: string[];
+                    }>('/api/customers/import', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        csvText: importCsvText,
+                        branchId: importBranchId,
+                      }),
+                    });
+                    setImportResult(res);
+                    setNotice(`CSV Import finished: ${res.imported} added, ${res.skipped} skipped.`);
+                    await onRefresh();
+                  } catch (err) {
+                    setImportResult({
+                      imported: 0,
+                      skipped: 0,
+                      errors: [err instanceof Error ? err.message : 'Import failed.'],
+                    });
+                  } finally {
+                    setImportBusy(false);
+                  }
+                }}
+                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
+              >
+                {importBusy ? 'Importing...' : 'Run Bulk Import'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center justify-between gap-2">

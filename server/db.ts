@@ -186,6 +186,52 @@ function ensureDbFile(): AppDatabase {
       parsed.jobApplications = [];
       mutated = true;
     }
+    if (!Array.isArray(parsed.blogPosts)) {
+      const nowIso = new Date().toISOString();
+      parsed.blogPosts = [
+        {
+          id: 1,
+          branchId: null,
+          slug: 'nexgen-fiber-backbone-upgrade-2026',
+          title: 'Core Optical Backbone Upgrade & Faster FTTH Routing',
+          category: 'Network Updates',
+          excerpt:
+            'We are upgrading metro OLT uplinks and BGP peering to lower peak-hour latency across all active regional branches.',
+          content:
+            'NexGen Telecommunication has initiated a phased optical backbone upgrade across all active service cities.\n\nWhat this means for subscribers:\n• Lower evening latency for streaming, gaming, and video calls.\n• Redundant fiber ring failover to reduce downtime during civil works.\n• Automated SMS, WhatsApp, and email maintenance notices prior to any scheduled splice window.\n\nNo router reconfiguration is required on customer premises. If your ONT shows a blinking LOS light after maintenance, please reboot once or open a ticket from your Customer Portal.',
+          coverImageUrl: '',
+          authorName: 'Network Operations HQ',
+          authorRole: 'super-admin',
+          status: 'published',
+          isAlertBanner: true,
+          alertSeverity: 'update',
+          publishedAt: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          id: 2,
+          branchId: null,
+          slug: 'how-to-check-monthly-invoices-and-receipts',
+          title: 'Digital Invoices, Paid Receipts & Automated Billing Guide',
+          category: 'FTTH Guides',
+          excerpt:
+            'Learn how to view your monthly fiber bill, receive stamped payment receipts by email, and upgrade plans online.',
+          content:
+            'Every subscriber now has instant access to complete invoice history, stamped PAID receipts, and package upgrade requests right inside the Customer Portal.\n\nKey billing features:\n• Download A4 PDF invoices or 80mm thermal POS receipts.\n• Paid receipts carry a verified red PAID round stamp with transaction reference.\n• Request invoice copies directly to your registered email address.\n• Automated monthly billing reminders arrive via email and WhatsApp before your due date.',
+          coverImageUrl: '',
+          authorName: 'Billing & Support Desk',
+          authorRole: 'super-admin',
+          status: 'published',
+          isAlertBanner: false,
+          alertSeverity: 'info',
+          publishedAt: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ];
+      mutated = true;
+    }
     if (mutated) {
       fs.writeFileSync(DB_PATH, JSON.stringify(parsed, null, 2), 'utf-8');
     }

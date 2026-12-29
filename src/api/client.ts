@@ -1,6 +1,7 @@
 import type {
   ApiKeyRecord,
   AuditLog,
+  BlogPost,
   Branch,
   BranchModuleKey,
   Complaint,
@@ -27,13 +28,89 @@ import type {
   WhatsAppLog,
 } from '../shared/types';
 
+export const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const SESSION_STORAGE_KEY = 'nexgen_active_session_v1';
+const LAST_ACTIVITY_KEY = 'nexgen_last_activity_at';
+
+export interface StoredSessionMeta {
+  token: string;
+  portalType: PortalType;
+  portalBranchId: number | null;
+  branchCode?: string | null;
+}
+
 let inMemoryAuthToken: string | null = null;
+
+export function touchLastActivity(nowMs = Date.now()): void {
+  try {
+    localStorage.setItem(LAST_ACTIVITY_KEY, String(nowMs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getLastActivityAt(): number | null {
+  try {
+    const raw = localStorage.getItem(LAST_ACTIVITY_KEY);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isSessionIdleExpired(nowMs = Date.now()): boolean {
+  const last = getLastActivityAt();
+  if (last === null) return false;
+  return nowMs - last >= INACTIVITY_TIMEOUT_MS;
+}
+
+export function saveStoredSession(meta: StoredSessionMeta | null): void {
+  inMemoryAuthToken = meta?.token ?? null;
+  try {
+    if (!meta) {
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      localStorage.removeItem(LAST_ACTIVITY_KEY);
+      return;
+    }
+    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(meta));
+    touchLastActivity();
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readStoredSession(): StoredSessionMeta | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSessionMeta>;
+    if (!parsed?.token || !parsed?.portalType) return null;
+    inMemoryAuthToken = parsed.token;
+    return {
+      token: parsed.token,
+      portalType: parsed.portalType,
+      portalBranchId:
+        typeof parsed.portalBranchId === 'number' ? parsed.portalBranchId : null,
+      branchCode: typeof parsed.branchCode === 'string' ? parsed.branchCode : null,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
+  if (!token) {
+    saveStoredSession(null);
+  }
 }
 
 export function getAuthToken(): string | null {
+  if (!inMemoryAuthToken) {
+    readStoredSession();
+  }
   return inMemoryAuthToken;
 }
 
@@ -89,6 +166,7 @@ export interface BootstrapPayload {
   paymentRecords?: PaymentRecord[];
   newsAnnouncements?: NewsAnnouncement[];
   portalNotifications?: PortalNotification[];
+  blogPosts?: BlogPost[];
   assignableStaff?: Array<{ id: number; name: string; role: string; branchId: number | null }>;
   siteCms?: SiteCmsConfig;
 }

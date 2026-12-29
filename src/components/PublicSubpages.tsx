@@ -32,6 +32,7 @@ import { filterPackagesForBranch, formatCurrencyPKR } from '../shared/ispRules';
 import type { PublicPageSlug } from '../shared/publicRoutes';
 import { getDefaultPackageMeta, sanitizeSafeUrl } from '../shared/siteCms';
 import type { Branch, CoverageArea, Package, SiteCmsConfig } from '../shared/types';
+import { BlogPublicSection } from './BlogPublicSection';
 import { CareersPublicSection } from './CareersPublicSection';
 import { CityAvailabilityChecker } from './CityAvailabilityChecker';
 import { FiberCoverageMap } from './FiberCoverageMap';
@@ -55,6 +56,8 @@ interface PublicSubpagesProps {
   onRegistered: () => Promise<void>;
   initialJobSlug?: string | null;
   onSelectJobSlug?: (slug: string | null) => void;
+  initialBlogSlug?: string | null;
+  onSelectBlogSlug?: (slug: string | null) => void;
 }
 
 const SubpageHeader: React.FC<{
@@ -124,6 +127,8 @@ export const PublicSubpages: React.FC<PublicSubpagesProps> = ({
   onRegistered,
   initialJobSlug,
   onSelectJobSlug,
+  initialBlogSlug,
+  onSelectBlogSlug,
 }) => {
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [fieldImgFailed, setFieldImgFailed] = useState(false);
@@ -1033,17 +1038,11 @@ export const PublicSubpages: React.FC<PublicSubpagesProps> = ({
           description={b.description}
           onBackHome={() => onNavigatePage('home')}
         />
-        <section className="mx-auto max-w-5xl px-6 py-12 space-y-5">
-          {b.posts.map((post, idx) => (
-            <article key={idx} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-2">
-              <div className="text-xs font-mono text-amber-700 font-semibold">
-                {post.tag} · {post.date}
-              </div>
-              <h2 className="font-display text-xl font-bold text-slate-900">{post.title}</h2>
-              <p className="text-sm text-slate-600 leading-relaxed">{post.summary}</p>
-            </article>
-          ))}
-        </section>
+        <BlogPublicSection
+          cmsPostsFallback={b.posts}
+          initialBlogSlug={initialBlogSlug}
+          onSelectBlogSlug={onSelectBlogSlug}
+        />
       </div>
     );
   }

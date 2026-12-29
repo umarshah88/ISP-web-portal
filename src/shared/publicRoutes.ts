@@ -76,6 +76,16 @@ export function getCareerJobPath(slug: string): string {
   return `/careers/${encodeURIComponent(slug.trim().toLowerCase())}`;
 }
 
+export function parseBlogPostSlug(pathname: string): string | null {
+  const normalized = pathname.replace(/\/+$/, '');
+  const match = normalized.match(/^\/blog\/([A-Za-z0-9_-]+)$/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+export function getBlogPostPath(slug: string): string {
+  return `/blog/${encodeURIComponent(slug.trim().toLowerCase())}`;
+}
+
 export interface CityCoverageSummary {
   city: string;
   branchId: number | null;

@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Download,
   Link2,
   QrCode,
   RefreshCw,
+  Send,
   ShieldAlert,
   Smartphone,
   Unplug,
+  Workflow,
 } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, getAuthToken } from '../api/client';
+import { N8N_EVENT_OPTIONS } from '../shared/invoiceConfig';
 import type { Branch, User, WhatsAppLinkMode, WhatsAppQrStatus } from '../shared/types';
 
 interface SessionResponse {
@@ -86,6 +90,17 @@ export const WhatsAppQrLinkPanel: React.FC<WhatsAppQrLinkPanelProps> = ({
   const [bridgeApiKey, setBridgeApiKey] = useState('');
   const [linkMode, setLinkMode] = useState<WhatsAppLinkMode>('web_qr');
 
+  // n8n Automation state
+  const [n8nEnabled, setN8nEnabled] = useState(false);
+  const [n8nWebhookUrl, setN8nWebhookUrl] = useState('');
+  const [n8nWebhookSecret, setN8nWebhookSecret] = useState('');
+  const [n8nEvents, setN8nEvents] = useState<string[]>([
+    'invoice_created',
+    'invoice_paid',
+    'invoice_overdue',
+  ]);
+  const [n8nBusy, setN8nBusy] = useState(false);
+
   const loadSession = useCallback(async (targetId: number) => {
     setLoading(true);
     try {
@@ -110,6 +125,19 @@ export const WhatsAppQrLinkPanel: React.FC<WhatsAppQrLinkPanelProps> = ({
   useEffect(() => {
     if (effectiveBranchId) void loadSession(effectiveBranchId);
   }, [effectiveBranchId, loadSession]);
+
+  useEffect(() => {
+    const b = branches.find((item) => item.id === effectiveBranchId);
+    if (!b) return;
+    setN8nEnabled(Boolean(b.whatsapp?.n8nEnabled));
+    setN8nWebhookUrl(b.whatsapp?.n8nWebhookUrl || '');
+    setN8nEvents(
+      Array.isArray(b.whatsapp?.n8nEvents) && b.whatsapp.n8nEvents.length > 0
+        ? b.whatsapp.n8nEvents
+        : ['invoice_created', 'invoice_paid', 'invoice_overdue']
+    );
+    setN8nWebhookSecret('');
+  }, [effectiveBranchId, branches]);
 
   const handleBranchSwitch = (id: number) => {
     setLocalBranchId(id);
@@ -264,7 +292,8 @@ export const WhatsAppQrLinkPanel: React.FC<WhatsAppQrLinkPanelProps> = ({
       {loading && !session ? (
         <div className="py-8 text-center text-xs text-slate-500">Loading WhatsApp session...</div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: QR Scanner Box */}
           <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-5 flex flex-col items-center text-center space-y-3">
             {session?.connected ? (
@@ -422,6 +451,314 @@ export const WhatsAppQrLinkPanel: React.FC<WhatsAppQrLinkPanelProps> = ({
             </div>
           </form>
         </div>
+
+        {/* Full-Width Simple n8n WhatsApp Automation Setup */}
+        {session && (
+          <div className="pt-6 border-t border-slate-200 dark:border-slate-800 space-y-5">
+            {/* Header Row */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-purple-100 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 flex items-center justify-center shrink-0">
+                  <Workflow className="w-5 h-5 text-purple-700 dark:text-purple-300" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                      n8n WhatsApp Automation
+                    </h4>
+                    <span
+                      className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide rounded border ${
+                        n8nEnabled
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                          : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                      }`}
+                    >
+                      {n8nEnabled ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Automate invoice alerts, payment receipts, overdue reminders, and ticket updates through your self-hosted or cloud n8n workflow.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const token = getAuthToken();
+                    const headers: Record<string, string> = {};
+                    if (token) {
+                      headers.Authorization = `Bearer ${token}`;
+                      headers['X-Auth-Token'] = token;
+                    }
+                    const res = await fetch(`/api/whatsapp/session/${effectiveBranchId}/n8n/template`, {
+                      headers,
+                      credentials: 'same-origin',
+                    });
+                    if (!res.ok) throw new Error('Unable to download template.');
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `nexgen-n8n-whatsapp-branch-${effectiveBranchId}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  } catch (err) {
+                    setNotice({
+                      type: 'err',
+                      text: err instanceof Error ? err.message : 'Download failed.',
+                    });
+                  }
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-purple-800 dark:text-purple-200 bg-purple-50 dark:bg-purple-950/50 border border-purple-200 dark:border-purple-800 rounded-lg hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download Workflow JSON
+              </button>
+            </div>
+
+            {/* 3-Step Visual Setup Strip */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {[
+                {
+                  step: '01',
+                  title: 'Download Template',
+                  desc: 'Grab the pre-built JSON workflow configured for this branch.',
+                },
+                {
+                  step: '02',
+                  title: 'Import Into n8n',
+                  desc: 'Import the JSON in n8n, connect WhatsApp, and copy the Webhook URL.',
+                },
+                {
+                  step: '03',
+                  title: 'Connect & Verify',
+                  desc: 'Paste the Webhook URL below, enable events, and send a test ping.',
+                },
+              ].map((item) => (
+                <div
+                  key={item.step}
+                  className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 rounded-xl p-3.5 flex items-start gap-3"
+                >
+                  <span className="font-mono text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-100 dark:bg-purple-950/70 border border-purple-200 dark:border-purple-800 px-2 py-0.5 rounded-md shrink-0">
+                    {item.step}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      {item.title}
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
+                      {item.desc}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Configuration Surface */}
+            <div className="bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
+              {/* Toggle Row */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+                <label className="flex items-center gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={n8nEnabled}
+                    onChange={(e) => setN8nEnabled(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 accent-purple-700 cursor-pointer"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Enable n8n WhatsApp Webhook Automation
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Automatically POST signed JSON payloads to your n8n workflow on selected events.
+                    </div>
+                  </div>
+                </label>
+                {activeBranch?.whatsapp?.n8nWebhookSecretPreview ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[11px] font-mono font-semibold text-emerald-800 dark:text-emerald-300">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Secret saved ({activeBranch.whatsapp.n8nWebhookSecretPreview})
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Signing secret optional
+                  </span>
+                )}
+              </div>
+
+              {/* Endpoint & Secret Inputs */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    n8n Production Webhook URL
+                  </label>
+                  <input
+                    type="url"
+                    value={n8nWebhookUrl}
+                    onChange={(e) => setN8nWebhookUrl(e.target.value)}
+                    placeholder="https://n8n.yourdomain.com/webhook/nexgen-whatsapp"
+                    className="w-full px-3 py-2.5 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-purple-500/40"
+                  />
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Use your active HTTPS Production Webhook URL (not the temporary test URL).
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    HMAC Signing Secret (Optional, Write-Only)
+                  </label>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={n8nWebhookSecret}
+                    onChange={(e) => setN8nWebhookSecret(e.target.value)}
+                    placeholder={
+                      activeBranch?.whatsapp?.n8nWebhookSecretPreview
+                        ? 'Leave blank to keep stored secret'
+                        : 'Enter shared secret for X-NexGen-Signature'
+                    }
+                    className="w-full px-3 py-2.5 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-purple-500/40"
+                  />
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Sent as SHA-256 HMAC in the <code className="font-mono">X-NexGen-Signature</code> header.
+                  </p>
+                </div>
+              </div>
+
+              {/* Trigger Events Grid */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Trigger Events
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {N8N_EVENT_OPTIONS.filter((opt) => n8nEvents.includes(opt.id)).length} of{' '}
+                    {N8N_EVENT_OPTIONS.length} selected
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {N8N_EVENT_OPTIONS.map((opt) => {
+                    const checked = n8nEvents.includes(opt.id);
+                    return (
+                      <label
+                        key={opt.id}
+                        className={`flex items-center gap-2.5 px-3 py-2.5 text-xs rounded-lg border cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-purple-50 dark:bg-purple-950/50 border-purple-300 dark:border-purple-700 text-purple-950 dark:text-purple-100 font-semibold'
+                            : 'bg-white dark:bg-slate-950/60 border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/70'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setN8nEvents((prev) =>
+                              e.target.checked
+                                ? [...new Set([...prev, opt.id])]
+                                : prev.filter((v) => v !== opt.id)
+                            )
+                          }
+                          className="w-3.5 h-3.5 rounded accent-purple-700 shrink-0 cursor-pointer"
+                        />
+                        <span className="leading-tight">{opt.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Action Bar */}
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  {activeBranch?.whatsapp?.n8nLastStatus ? (
+                    <>
+                      Last trigger:{' '}
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">
+                        {activeBranch.whatsapp.n8nLastStatus}
+                      </span>
+                      {activeBranch.whatsapp.n8nLastTriggeredAt
+                        ? ` · ${activeBranch.whatsapp.n8nLastTriggeredAt.slice(0, 19)}`
+                        : ''}
+                    </>
+                  ) : (
+                    'No webhook test sent yet for this branch.'
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                  <button
+                    type="button"
+                    disabled={n8nBusy || !n8nWebhookUrl.trim()}
+                    onClick={async () => {
+                      setN8nBusy(true);
+                      setNotice(null);
+                      try {
+                        const res = await apiRequest<{ message?: string; status?: number }>(
+                          `/api/whatsapp/session/${effectiveBranchId}/n8n/test`,
+                          { method: 'POST' }
+                        );
+                        setNotice({
+                          type: 'ok',
+                          text:
+                            res.message ||
+                            `n8n webhook test ping succeeded (HTTP ${res.status ?? 200}).`,
+                        });
+                        await onChanged?.();
+                      } catch (err) {
+                        setNotice({
+                          type: 'err',
+                          text: err instanceof Error ? err.message : 'n8n test ping failed.',
+                        });
+                      } finally {
+                        setN8nBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Send Test Ping
+                  </button>
+                  <button
+                    type="button"
+                    disabled={n8nBusy}
+                    onClick={async () => {
+                      setN8nBusy(true);
+                      setNotice(null);
+                      try {
+                        await apiRequest(`/api/whatsapp/session/${effectiveBranchId}/n8n`, {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            n8nEnabled,
+                            n8nWebhookUrl: n8nWebhookUrl.trim(),
+                            n8nWebhookSecret: n8nWebhookSecret.trim() || undefined,
+                            n8nEvents,
+                          }),
+                        });
+                        setN8nWebhookSecret('');
+                        setNotice({ type: 'ok', text: 'Saved n8n WhatsApp automation settings.' });
+                        await onChanged?.();
+                      } catch (err) {
+                        setNotice({
+                          type: 'err',
+                          text: err instanceof Error ? err.message : 'Unable to save n8n settings.',
+                        });
+                      } finally {
+                        setN8nBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 rounded-lg disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    {n8nBusy ? 'Saving...' : 'Save n8n Setup'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
       )}
     </div>
   );
