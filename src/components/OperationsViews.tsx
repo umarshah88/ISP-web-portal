@@ -26,6 +26,8 @@ import {
 } from '../shared/ispRules';
 import { COMPLAINT_STATUS_OPTIONS, getComplaintStatusMeta } from '../shared/ncr';
 import { InternalNcrOnboardingModal } from './InternalNcrOnboardingModal';
+import { EmptyState, PaginationControls, useDebouncedValue } from './UiPrimitives';
+import { paginateArray } from '../shared/pagination';
 import type {
   Branch,
   Complaint,
@@ -53,7 +55,9 @@ export const CustomersView: React.FC<{
   onRefresh: () => Promise<void>;
 }> = ({ activeUser, branches, customers, packages, coverageAreas, onRefresh }) => {
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [page, setPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
   const [showNcrModal, setShowNcrModal] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -91,9 +95,12 @@ export const CustomersView: React.FC<{
     activeUser.role === 'super-admin' || activeUser.role === 'branch-manager';
   const canOnboardNcr = activeUser.role !== 'customer';
 
+  const branchById = new Map(branches.map((b) => [b.id, b]));
+  const packageById = new Map(packages.map((p) => [p.id, p]));
+
   const filtered = customers.filter((c) => {
     const matchStatus = statusFilter === 'all' || c.status === statusFilter;
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     const matchQuery =
       !q ||
       c.name.toLowerCase().includes(q) ||
@@ -102,6 +109,8 @@ export const CustomersView: React.FC<{
       c.radiusUsername.toLowerCase().includes(q);
     return matchStatus && matchQuery;
   });
+
+  const paged = paginateArray(filtered, page, 25);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -237,7 +246,10 @@ export const CustomersView: React.FC<{
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
               placeholder="Search code, name, RADIUS..."
               className="pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg w-64"
             />
@@ -247,7 +259,10 @@ export const CustomersView: React.FC<{
               <button
                 key={st}
                 type="button"
-                onClick={() => setStatusFilter(st)}
+                onClick={() => {
+                  setStatusFilter(st);
+                  setPage(1);
+                }}
                 className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer capitalize ${
                   statusFilter === st
                     ? 'bg-white text-slate-900 shadow-sm'
@@ -610,14 +625,34 @@ export const CustomersView: React.FC<{
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.map((c) => {
-                const branch = branches.find((b) => b.id === c.branchId);
-                const pkg = packages.find((p) => p.id === c.packageId);
-                return (
-                  <tr key={c.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-700">
-                      {c.customerCode}
-                    </td>
+              {paged.items.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="p-4">
+                    <EmptyState
+                      title="No subscribers match your filters"
+                      description="Try clearing the search query or status filter, or onboard a new subscriber."
+                      actionLabel={search || statusFilter !== 'all' ? 'Clear Filters' : undefined}
+                      onAction={
+                        search || statusFilter !== 'all'
+                          ? () => {
+                              setSearch('');
+                              setStatusFilter('all');
+                              setPage(1);
+                            }
+                          : undefined
+                      }
+                    />
+                  </td>
+                </tr>
+              ) : (
+                paged.items.map((c) => {
+                  const branch = branchById.get(c.branchId);
+                  const pkg = packageById.get(c.packageId);
+                  return (
+                    <tr key={c.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-700">
+                        {c.customerCode}
+                      </td>
                     <td className="py-3 px-4">
                       <div className="font-medium text-slate-900">{c.name}</div>
                       <div className="text-xs text-slate-500 font-mono">
@@ -716,10 +751,16 @@ export const CustomersView: React.FC<{
                     </td>
                   </tr>
                 );
-              })}
+                })
+              )}
             </tbody>
           </table>
         </div>
+        {paged.items.length > 0 && (
+          <div className="px-4 pb-3">
+            <PaginationControls pagination={paged.pagination} onPageChange={setPage} />
+          </div>
+        )}
       </div>
     </div>
   );

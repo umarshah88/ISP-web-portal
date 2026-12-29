@@ -17,6 +17,7 @@ import {
   MessageSquare,
   Package as PackageIcon,
   Receipt,
+  Server,
   Settings,
   User as UserIcon,
   UserCog,
@@ -32,6 +33,7 @@ import {
   type PublicSitePayload,
 } from './api/client';
 import { AiCopilotView } from './components/AiCopilotView';
+import { ThemeToggleButton, useTheme } from './components/ThemeContext';
 import {
   ExpensesView,
   InventoryView,
@@ -63,6 +65,7 @@ import { InstallWizardView } from './components/InstallWizardView';
 import { NewsTickerBar } from './components/NewsTickerBar';
 import { NewsManagerView } from './components/NewsManagerView';
 import { NotificationCenter } from './components/NotificationCenter';
+import { SystemOpsView } from './components/SystemOpsView';
 import {
   getDedicatedBranchPath,
   getPublicPagePath,
@@ -142,6 +145,12 @@ const NAV_ITEMS: NavItem[] = [
     id: 'install',
     label: 'Setup & Diagnostics',
     icon: Settings,
+    superAdminOnly: true,
+  },
+  {
+    id: 'system-ops',
+    label: 'System Ops & Updates',
+    icon: Server,
     superAdminOnly: true,
   },
   { id: 'ai', label: 'AI Copilot', icon: Bot, permission: 'ai.copilot', moduleKey: 'ai' },
@@ -248,6 +257,7 @@ function buildRoutePath(target: RouteTarget): string {
 }
 
 export default function App() {
+  const { isDark } = useTheme();
   const [route, setRoute] = useState<RouteTarget>(() => parseRouteFromUrl());
   const [activeTab, setActiveTab] = useState<string>('overview');
   const [branchFilterId, setBranchFilterId] = useState<string>('');
@@ -793,7 +803,11 @@ export default function App() {
               </button>
             ) : (
               <img
-                src="/brand/nexgen-logo-horizontal.png"
+                src={
+                  isDark
+                    ? '/brand/nexgen-logo-horizontal-dark.png'
+                    : '/brand/nexgen-logo-horizontal.png'
+                }
                 alt="NexGen Telecommunication"
                 className="h-9 w-auto object-contain shrink-0"
               />
@@ -833,6 +847,8 @@ export default function App() {
                 </select>
               </div>
             )}
+
+            <ThemeToggleButton variant={isDark ? 'dark' : 'light'} />
 
             <NotificationCenter
               activeUserId={data.activeUser.id}
@@ -946,7 +962,7 @@ export default function App() {
 
         <NewsTickerBar announcements={data.newsAnnouncements ?? []} />
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 pb-24 lg:pb-6 sm:p-6 max-w-7xl w-full mx-auto">
           {data.portalType === 'customer' ? (
             <CustomerPortal
               activeUserId={data.activeUser.id}
@@ -974,7 +990,7 @@ export default function App() {
               }
             />
           ) : (
-            <>
+            <div key={currentNav?.id ?? 'overview'} className="view-enter">
               {(currentNav?.id ?? 'overview') === 'overview' && (
                 <DashboardOverview
                   activeUser={effectiveUser}
@@ -1138,6 +1154,9 @@ export default function App() {
                   }}
                 />
               )}
+              {currentNav?.id === 'system-ops' && effectiveRole === 'super-admin' && (
+                <SystemOpsView activeUser={effectiveUser} />
+              )}
               {currentNav?.id === 'ai' && (
                 <AiCopilotView
                   activeUser={effectiveUser}
@@ -1145,9 +1164,41 @@ export default function App() {
                   onRefresh={fetchBootstrap}
                 />
               )}
-            </>
+            </div>
           )}
         </main>
+        {data.portalType !== 'customer' && (
+          <nav
+            aria-label="Mobile quick navigation"
+            className="no-print lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 flex items-center justify-around px-1 py-1.5 shadow-lg"
+          >
+            {visibleNav.slice(0, 4).map((item) => {
+              const Icon = item.icon;
+              const isActive = (currentNav?.id ?? 'overview') === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-lg text-[10px] font-semibold cursor-pointer min-w-[60px] ${
+                    isActive ? 'text-blue-700 bg-blue-50' : 'text-slate-600'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate max-w-[68px]">{item.label.split(' ')[0]}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-lg text-[10px] font-semibold text-slate-600 cursor-pointer min-w-[60px]"
+            >
+              <Menu className="w-4 h-4 shrink-0" />
+              <span>More</span>
+            </button>
+          </nav>
+        )}
       </div>
       {profileModalOpen && (
         <MyProfileModal

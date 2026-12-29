@@ -328,7 +328,7 @@ CREATE TABLE IF NOT EXISTS `whatsapp_logs` (
   `message_type` ENUM('invoice','welcome','suspension','complaint_update','chat') NOT NULL,
   `content` TEXT NOT NULL,
   `meta_message_id` VARCHAR(160) NULL,
-  `status` ENUM('sent','delivered','read','failed') NOT NULL DEFAULT 'sent',
+  `status` ENUM('sent','delivered','read','queued','failed') NOT NULL DEFAULT 'queued',
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_wa_branch` (`branch_id`)

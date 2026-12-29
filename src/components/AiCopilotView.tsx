@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Bot, CheckCircle2, Copy, Send, ShieldCheck, Wrench } from 'lucide-react';
+import { Bot, CheckCircle2, Code2, Copy, Send, ShieldCheck, Wrench } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { getCopilotRoleTier, getCopilotScopeLabel } from '../shared/aiScope';
 import type { Branch, User } from '../shared/types';
+import { AiCodeStudioPanel } from './AiCodeStudioPanel';
 
 interface CopilotMessage {
   id: number;
@@ -64,6 +65,8 @@ export const AiCopilotView: React.FC<{
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [mode, setMode] = useState<'operations' | 'code_studio'>('operations');
+  const isSuperAdmin = activeUser.role === 'super-admin';
 
   const sendPrompt = async (textToSend: string) => {
     const trimmed = textToSend.trim();
@@ -129,7 +132,38 @@ export const AiCopilotView: React.FC<{
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <div className="space-y-4">
+      {isSuperAdmin && (
+        <div className="bg-white border border-slate-200 rounded-xl p-2 inline-flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMode('operations')}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
+              mode === 'operations'
+                ? 'bg-blue-700 text-white'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Bot className="w-3.5 h-3.5" /> Operations Copilot
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('code_studio')}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-lg cursor-pointer inline-flex items-center gap-1.5 transition-colors ${
+              mode === 'code_studio'
+                ? 'bg-blue-700 text-white'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Code2 className="w-3.5 h-3.5" /> Code Studio & AI Upgrades
+          </button>
+        </div>
+      )}
+
+      {isSuperAdmin && mode === 'code_studio' ? (
+        <AiCodeStudioPanel activeUser={activeUser} onRefresh={onRefresh} />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
       <div className="lg:col-span-4 space-y-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
           <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
@@ -252,6 +286,8 @@ export const AiCopilotView: React.FC<{
           </button>
         </form>
       </div>
+    </div>
+      )}
     </div>
   );
 };

@@ -14,6 +14,7 @@ import { filterPackagesForBranch, formatCurrencyPKR } from '../shared/ispRules';
 import type { PublicPageSlug } from '../shared/publicRoutes';
 import type { Branch, CoverageArea, Package, PortalType, SiteCmsConfig } from '../shared/types';
 import { PublicFooter } from './PublicFooter';
+import { ThemeToggleButton } from './ThemeContext';
 
 interface BranchPublicPageProps {
   branch: Branch | undefined;
@@ -123,6 +124,7 @@ export const BranchPublicPage: React.FC<BranchPublicPageProps> = ({
             />
           </button>
           <div className="flex items-center gap-2.5">
+            <ThemeToggleButton variant="dark" />
             <button
               type="button"
               onClick={() => onNavigatePage('packages')}

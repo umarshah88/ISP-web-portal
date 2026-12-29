@@ -9,6 +9,7 @@ import type {
   User,
   WhatsAppLog,
 } from '../shared/types';
+import { BranchLocationPicker } from './BranchLocationPicker';
 import { BranchModulesTab } from './BranchModulesTab';
 import { RadiusNasTab } from './RadiusNasTab';
 import { WhatsAppQrLinkPanel } from './WhatsAppQrLinkPanel';
@@ -32,9 +33,54 @@ export const CommunicationsView: React.FC<{
   const [simMessage, setSimMessage] = useState(
     'Assalam-o-Alaikum, we need a True 30 Mbps business fiber line for our main office.'
   );
+  const [billingMonth, setBillingMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [graceDays, setGraceDays] = useState(5);
+  const [generateMissing, setGenerateMissing] = useState(true);
+  const [autoSuspend, setAutoSuspend] = useState(false);
+  const [automationBusy, setAutomationBusy] = useState(false);
 
   const scopedBranchId = isSuperAdmin ? branchId : (activeUser.branchId ?? branches[0]?.id ?? 1);
   const scopedBranch = branches.find((b) => b.id === scopedBranchId);
+
+  const handleRunBillingReminders = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSendFeedback(null);
+    setAutomationBusy(true);
+    try {
+      const res = await apiRequest<{
+        generatedInvoices: number;
+        overdueFlagged: number;
+        remindersSent: number;
+        remindersQueued: number;
+        suspendedCount: number;
+      }>(
+        '/api/billing/run-reminders',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            branchId: isSuperAdmin ? scopedBranchId : activeUser.branchId,
+            billingMonth,
+            generateMissing,
+            graceDays,
+            autoSuspend,
+          }),
+        },
+        activeUser.id
+      );
+      setSendFeedback({
+        kind: 'ok',
+        text: `Billing run complete: ${res.generatedInvoices} invoice(s) generated, ${res.overdueFlagged} overdue flagged, ${res.remindersSent} WhatsApp sent / ${res.remindersQueued} queued, ${res.suspendedCount} suspended.`,
+      });
+      await onRefresh();
+    } catch (err) {
+      setSendFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Billing automation run failed.',
+      });
+    } finally {
+      setAutomationBusy(false);
+    }
+  };
 
   const handleSendWhatsApp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,6 +150,72 @@ export const CommunicationsView: React.FC<{
         onSelectBranchId={isSuperAdmin ? setBranchId : undefined}
         onChanged={onRefresh}
       />
+
+      <form
+        onSubmit={handleRunBillingReminders}
+        className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-base font-semibold text-slate-900">
+              Automated Monthly Billing &amp; Overdue WhatsApp Reminders
+            </h3>
+            <p className="text-xs text-slate-500">
+              Generates missing invoices for active subscribers, flags overdue bills, queues/sends WhatsApp reminders via this branch&apos;s session, and optionally suspends accounts past grace days.
+            </p>
+          </div>
+          <span className="text-[11px] font-semibold px-2.5 py-1 rounded bg-slate-100 text-slate-700">
+            {scopedBranch?.name || 'Scoped Branch'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+          <div>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">Billing Month</label>
+            <input
+              type="month"
+              value={billingMonth}
+              onChange={(e) => setBillingMonth(e.target.value)}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">Grace Days Before Suspend</label>
+            <input
+              type="number"
+              min={0}
+              max={60}
+              value={graceDays}
+              onChange={(e) => setGraceDays(Number(e.target.value))}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+            />
+          </div>
+          <div className="space-y-1.5 pb-1">
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={generateMissing}
+                onChange={(e) => setGenerateMissing(e.target.checked)}
+              />
+              Generate missing monthly invoices
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoSuspend}
+                onChange={(e) => setAutoSuspend(e.target.checked)}
+              />
+              Auto-suspend past grace period
+            </label>
+          </div>
+          <button
+            type="submit"
+            disabled={automationBusy}
+            className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer disabled:opacity-50"
+          >
+            {automationBusy ? 'Running...' : 'Run Billing & Reminders'}
+          </button>
+        </div>
+      </form>
 
       {sendFeedback && (
         <div
@@ -288,6 +400,8 @@ export const BranchesIntegrationsView: React.FC<{
     servicesSummary: '',
     invoiceNotes: '',
     bankAccountsText: '',
+    latitude: '',
+    longitude: '',
   });
   const [editingBranchId, setEditingBranchId] = useState<number | null>(null);
   const [editBranch, setEditBranch] = useState({
@@ -299,6 +413,8 @@ export const BranchesIntegrationsView: React.FC<{
     servicesSummary: '',
     invoiceNotes: '',
     bankAccountsText: '',
+    latitude: '',
+    longitude: '',
     isActive: true,
   });
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -312,12 +428,20 @@ export const BranchesIntegrationsView: React.FC<{
   const [waDisplay, setWaDisplay] = useState(selectedBranch?.whatsapp.displayPhone ?? '');
   const [jcId, setJcId] = useState(selectedBranch?.paymentGateway.jazzcashMerchantId ?? '');
   const [epId, setEpId] = useState(selectedBranch?.paymentGateway.easypaisaStoreId ?? '');
+  const [jcSaltInput, setJcSaltInput] = useState('');
+  const [epHashKeyInput, setEpHashKeyInput] = useState('');
   const [bankAccountsText, setBankAccountsText] = useState(selectedBranch?.bankAccountsText ?? '');
   const [invoiceNotes, setInvoiceNotes] = useState(selectedBranch?.invoiceNotes ?? '');
   const [branchPhone, setBranchPhone] = useState(selectedBranch?.phone ?? '');
   const [branchEmail, setBranchEmail] = useState(selectedBranch?.email ?? '');
   const [branchAddress, setBranchAddress] = useState(selectedBranch?.address ?? '');
   const [servicesSummary, setServicesSummary] = useState(selectedBranch?.servicesSummary ?? '');
+  const [branchLat, setBranchLat] = useState(
+    selectedBranch?.latitude !== undefined ? String(selectedBranch.latitude) : ''
+  );
+  const [branchLng, setBranchLng] = useState(
+    selectedBranch?.longitude !== undefined ? String(selectedBranch.longitude) : ''
+  );
 
   const syncFieldsFromBranch = (b: Branch) => {
     setSelectedBranchId(b.id);
@@ -333,6 +457,10 @@ export const BranchesIntegrationsView: React.FC<{
     setBranchEmail(b.email ?? '');
     setBranchAddress(b.address ?? '');
     setServicesSummary(b.servicesSummary ?? '');
+    setBranchLat(b.latitude !== undefined ? String(b.latitude) : '');
+    setBranchLng(b.longitude !== undefined ? String(b.longitude) : '');
+    setJcSaltInput('');
+    setEpHashKeyInput('');
   };
 
   const handleSaveBranchConfig = async (e: React.FormEvent) => {
@@ -367,11 +495,28 @@ export const BranchesIntegrationsView: React.FC<{
             servicesSummary,
             bankAccountsText,
             invoiceNotes,
+            latitude: branchLat === '' ? null : Number(branchLat),
+            longitude: branchLng === '' ? null : Number(branchLng),
           }),
         },
         activeUser.id
       );
-      setSavedNotice(`Saved services, profile, gateways & invoice deposit notes for ${selectedBranch.name}.`);
+      if (jcSaltInput.trim() || epHashKeyInput.trim()) {
+        await apiRequest(
+          `/api/branches/${selectedBranch.id}/payment-secrets`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              jazzcashIntegritySalt: jcSaltInput.trim() || undefined,
+              easypaisaHashKey: epHashKeyInput.trim() || undefined,
+            }),
+          },
+          activeUser.id
+        );
+        setJcSaltInput('');
+        setEpHashKeyInput('');
+      }
+      setSavedNotice(`Saved services, exact map pin, gateways & webhook secrets for ${selectedBranch.name}.`);
       await onRefresh();
     } catch (err) {
       setErrorNotice(err instanceof Error ? err.message : 'Failed to save branch settings.');
@@ -390,7 +535,11 @@ export const BranchesIntegrationsView: React.FC<{
         '/api/branches',
         {
           method: 'POST',
-          body: JSON.stringify(newBranch),
+          body: JSON.stringify({
+            ...newBranch,
+            latitude: newBranch.latitude === '' ? undefined : Number(newBranch.latitude),
+            longitude: newBranch.longitude === '' ? undefined : Number(newBranch.longitude),
+          }),
         },
         activeUser.id
       );
@@ -404,8 +553,10 @@ export const BranchesIntegrationsView: React.FC<{
         servicesSummary: '',
         invoiceNotes: '',
         bankAccountsText: '',
+        latitude: '',
+        longitude: '',
       });
-      setSavedNotice(`Created branch ${created.name} with prefix ${created.prefix}.`);
+      setSavedNotice(`Created branch ${created.name} (${created.prefix}) with synced map pin.`);
       await onRefresh();
     } catch (err) {
       setErrorNotice(err instanceof Error ? err.message : 'Failed to create branch.');
@@ -425,6 +576,8 @@ export const BranchesIntegrationsView: React.FC<{
       servicesSummary: b.servicesSummary ?? '',
       invoiceNotes: b.invoiceNotes ?? '',
       bankAccountsText: b.bankAccountsText ?? '',
+      latitude: b.latitude !== undefined ? String(b.latitude) : '',
+      longitude: b.longitude !== undefined ? String(b.longitude) : '',
       isActive: b.isActive !== false,
     });
     setErrorNotice(null);
@@ -439,7 +592,11 @@ export const BranchesIntegrationsView: React.FC<{
     try {
       await apiRequest(`/api/branches/${editingBranchId}`, {
         method: 'PATCH',
-        body: JSON.stringify(editBranch),
+        body: JSON.stringify({
+          ...editBranch,
+          latitude: editBranch.latitude === '' ? null : Number(editBranch.latitude),
+          longitude: editBranch.longitude === '' ? null : Number(editBranch.longitude),
+        }),
       });
       setEditingBranchId(null);
       setSavedNotice('Branch profile updated successfully.');
@@ -741,6 +898,51 @@ export const BranchesIntegrationsView: React.FC<{
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                 />
               </div>
+              <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    JazzCash Integrity Salt (Server-Only, Write-Only)
+                  </label>
+                  <input
+                    type="password"
+                    value={jcSaltInput}
+                    onChange={(e) => setJcSaltInput(e.target.value)}
+                    placeholder="Enter new Integrity Salt to verify /api/webhooks/jazzcash"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                  <div className="text-[10.5px] text-slate-500 mt-1 font-mono">
+                    Callback: POST /api/webhooks/jazzcash?branchId={selectedBranch.id}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    EasyPaisa Hash Key (Server-Only, Write-Only)
+                  </label>
+                  <input
+                    type="password"
+                    value={epHashKeyInput}
+                    onChange={(e) => setEpHashKeyInput(e.target.value)}
+                    placeholder="Enter new Hash Key to verify /api/webhooks/easypaisa"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                  <div className="text-[10.5px] text-slate-500 mt-1 font-mono">
+                    Callback: POST /api/webhooks/easypaisa?branchId={selectedBranch.id}
+                  </div>
+                </div>
+              </div>
+              <div className="md:col-span-2">
+                <BranchLocationPicker
+                  labelPrefix={`${selectedBranch.name} Map Pin`}
+                  city={selectedBranch.city}
+                  address={branchAddress}
+                  latitude={branchLat}
+                  longitude={branchLng}
+                  onChange={({ latitude, longitude }) => {
+                    setBranchLat(latitude);
+                    setBranchLng(longitude);
+                  }}
+                />
+              </div>
             </div>
 
             <div className="md:col-span-3 flex justify-end">
@@ -839,6 +1041,21 @@ export const BranchesIntegrationsView: React.FC<{
                   onChange={(e) => setEditBranch({ ...editBranch, servicesSummary: e.target.value })}
                   placeholder="Services offered (comma-separated, shown on home & branch page)"
                   className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg sm:col-span-3"
+                />
+                <BranchLocationPicker
+                  labelPrefix="Branch Office Map Pin"
+                  city={editBranch.city}
+                  address={editBranch.address}
+                  latitude={editBranch.latitude}
+                  longitude={editBranch.longitude}
+                  onChange={({ latitude, longitude, city }) =>
+                    setEditBranch((prev) => ({
+                      ...prev,
+                      latitude,
+                      longitude,
+                      city: city ?? prev.city,
+                    }))
+                  }
                 />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -977,6 +1194,21 @@ export const BranchesIntegrationsView: React.FC<{
               onChange={(e) => setNewBranch({ ...newBranch, servicesSummary: e.target.value })}
               placeholder="Services offered (e.g. FTTH Broadband, Corporate DIA, CCTV & Fiber Maintenance)"
               className="px-3 py-2 text-sm border border-slate-300 rounded-lg sm:col-span-3"
+            />
+            <BranchLocationPicker
+              labelPrefix="New Branch Map Pin"
+              city={newBranch.city}
+              address={newBranch.address}
+              latitude={newBranch.latitude}
+              longitude={newBranch.longitude}
+              onChange={({ latitude, longitude, city }) =>
+                setNewBranch((prev) => ({
+                  ...prev,
+                  latitude,
+                  longitude,
+                  city: prev.city || city || '',
+                }))
+              }
             />
           </div>
         </form>

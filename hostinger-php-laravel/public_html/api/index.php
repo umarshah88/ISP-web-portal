@@ -23,8 +23,84 @@ set_exception_handler(function (Throwable $e): void {
 $rootDir = dirname(__DIR__);
 $configFile = $rootDir . '/config.php';
 $lockFile = $rootDir . '/storage/install.lock';
+$reqStartHr = microtime(true);
+
+// W3C OpenTelemetry-compatible trace propagation
+$incomingTrace = trim((string) ($_SERVER['HTTP_TRACEPARENT'] ?? ''));
+if (preg_match('/^00-([a-f0-9]{32})-([a-f0-9]{16})-([a-f0-9]{2})$/i', $incomingTrace, $tm)) {
+    $traceId = strtolower($tm[1]);
+} else {
+    $traceId = bin2hex(random_bytes(16));
+}
+$spanId = bin2hex(random_bytes(8));
+header("traceparent: 00-{$traceId}-{$spanId}-01");
+header("X-Trace-Id: {$traceId}");
+
+function nexgenPasswordAlgo(): string|int {
+    return defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_BCRYPT;
+}
+
+function nexgenHashPassword(string $plain): string {
+    $algo = nexgenPasswordAlgo();
+    if (defined('PASSWORD_ARGON2ID') && $algo === PASSWORD_ARGON2ID) {
+        return password_hash($plain, PASSWORD_ARGON2ID, [
+            'memory_cost' => 19456,
+            'time_cost' => 2,
+            'threads' => 1,
+        ]);
+    }
+    return password_hash($plain, PASSWORD_BCRYPT, ['cost' => 12]);
+}
+
+function nexgenClientIp(): string {
+    $fwd = trim((string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+    if ($fwd !== '') {
+        $parts = explode(',', $fwd);
+        return trim($parts[0]);
+    }
+    return trim((string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+}
+
+function nexgenCheckRateLimit(string $rootDir, string $bucket, int $limit, int $windowSec): void {
+    $dir = $rootDir . '/storage/ratelimit';
+    if (!is_dir($dir)) @mkdir($dir, 0750, true);
+    $key = hash('sha256', $bucket . '|' . nexgenClientIp());
+    $file = $dir . '/' . $key . '.json';
+    $now = time();
+    $hits = [];
+    if (is_file($file)) {
+        $raw = @file_get_contents($file);
+        $decoded = $raw ? json_decode($raw, true) : null;
+        if (is_array($decoded)) {
+            foreach ($decoded as $ts) {
+                if (is_int($ts) && $ts > ($now - $windowSec)) $hits[] = $ts;
+            }
+        }
+    }
+    if (count($hits) >= $limit) {
+        header('Retry-After: ' . $windowSec);
+        respond(['error' => 'Too many requests. Please slow down and try again shortly.'], 429);
+    }
+    $hits[] = $now;
+    @file_put_contents($file, json_encode($hits), LOCK_EX);
+}
+
+function nexgenSafeZipPath(string $entry): bool {
+    $normalized = str_replace('\\', '/', trim($entry));
+    if ($normalized === '' || str_starts_with($normalized, '/') || str_contains($normalized, '../') || $normalized === '..' || str_contains($normalized, "\0")) {
+        return false;
+    }
+    $blocked = ['.env', 'config.php', 'storage/', 'database/', '.git/', 'node_modules/'];
+    foreach ($blocked as $b) {
+        if ($normalized === $b || str_starts_with($normalized, $b)) return false;
+    }
+    return true;
+}
 
 function respond(array $data, int $status = 200): never {
+    global $reqStartHr;
+    $elapsedMs = round((microtime(true) - $reqStartHr) * 1000, 1);
+    header('X-Response-Time-Ms: ' . $elapsedMs);
     http_response_code($status);
     echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     exit;
@@ -91,22 +167,24 @@ function getAuthToken(): string {
 }
 
 function setSessionCookie(string $rawToken, int $expiresAt): void {
+    $isHttps = isHttpsRequest();
     setcookie('nexgen_session', $rawToken, [
         'expires' => $expiresAt,
         'path' => '/',
-        'secure' => isHttpsRequest(),
+        'secure' => $isHttps,
         'httponly' => true,
-        'samesite' => 'Lax',
+        'samesite' => $isHttps ? 'None' : 'Lax',
     ]);
 }
 
 function clearSessionCookie(): void {
+    $isHttps = isHttpsRequest();
     setcookie('nexgen_session', '', [
         'expires' => time() - 3600,
         'path' => '/',
-        'secure' => isHttpsRequest(),
+        'secure' => $isHttps,
         'httponly' => true,
-        'samesite' => 'Lax',
+        'samesite' => $isHttps ? 'None' : 'Lax',
     ]);
 }
 
@@ -560,6 +638,7 @@ if ($route === '/public/site-data' && $method === 'GET') {
 
 // ---------- AUTH LOGIN ----------
 if ($route === '/auth/login' && $method === 'POST') {
+    nexgenCheckRateLimit($rootDir, 'login', 20, 60);
     $body = getJsonBody();
     $email = strtolower(trim((string) ($body['email'] ?? '')));
     $password = (string) ($body['password'] ?? '');
@@ -574,6 +653,12 @@ if ($route === '/auth/login' && $method === 'POST') {
     $u = $stmt->fetch();
     if (!$u || !$u['is_active'] || empty($u['password_hash']) || !password_verify($password, (string) $u['password_hash'])) {
         respond(['error' => 'Invalid email or password.'], 401);
+    }
+    // Transparently upgrade legacy bcrypt hashes to Argon2id when supported by PHP build
+    $algo = nexgenPasswordAlgo();
+    if (password_needs_rehash((string) $u['password_hash'], $algo)) {
+        $newHash = nexgenHashPassword($password);
+        $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$newHash, (int) $u['id']]);
     }
 
     $role = (string) $u['role'];
@@ -670,7 +755,7 @@ if ($route === '/profile' && $method === 'PATCH') {
         $pw = (string) $b['password'];
         if (strlen($pw) < 8) respond(['error' => 'New password must be at least 8 characters.'], 400);
         $fields[] = 'password_hash = ?';
-        $params[] = password_hash($pw, PASSWORD_BCRYPT);
+        $params[] = nexgenHashPassword($pw);
         $fields[] = 'password_configured = 1';
     }
     if (array_key_exists('avatarDataUrl', $b)) {
@@ -703,7 +788,7 @@ if ($route === '/auth/claim-admin' && $method === 'POST') {
     if (strlen($adminPass) < 8) {
         respond(['error' => 'Super Admin password must be at least 8 characters.'], 400);
     }
-    $hash = password_hash($adminPass, PASSWORD_BCRYPT);
+    $hash = nexgenHashPassword($adminPass);
     if ($existing) {
         $pdo->prepare("UPDATE users SET password_hash = ?, password_configured = 1, is_active = 1, approval_status = 'approved' WHERE id = ?")
             ->execute([$hash, (int) $existing['id']]);
@@ -1456,7 +1541,7 @@ if ($route === '/users' && $method === 'POST') {
     if ($dup->fetchColumn() !== false) respond(['error' => 'An account with this email already exists.'], 409);
     $branchId = $role === 'super-admin' ? null : ($isSuper ? (int) ($b['branchId'] ?? 0) : scopeActorBranchId($actor));
     if ($role !== 'super-admin' && (!$branchId || $branchId <= 0)) respond(['error' => 'A valid branch must be assigned.'], 400);
-    $hash = password_hash($pass, PASSWORD_BCRYPT);
+    $hash = nexgenHashPassword($pass);
     $pdo->prepare("INSERT INTO users (branch_id, role, name, email, phone, password_hash, password_configured, is_active, approval_status) VALUES (?, ?, ?, ?, ?, ?, 1, 1, 'approved')")
         ->execute([$branchId, $role, $name, $email, $phone, $hash]);
     $newId = (int) $pdo->lastInsertId();
@@ -1503,7 +1588,7 @@ if (preg_match('#^/users/(\d+)$#', $route, $m) && $method === 'PATCH') {
     }
     if (!empty($b['password'])) {
         if (strlen((string) $b['password']) < 8) respond(['error' => 'Password must be at least 8 characters.'], 400);
-        $fields[] = 'password_hash = ?'; $params[] = password_hash((string) $b['password'], PASSWORD_BCRYPT);
+        $fields[] = 'password_hash = ?'; $params[] = nexgenHashPassword((string) $b['password']);
         $fields[] = 'password_configured = 1';
     }
     if (array_key_exists('isActive', $b) && $uid !== (int) $actor['user_id']) {
@@ -1531,7 +1616,7 @@ if (preg_match('#^/users/(\d+)/password$#', $route, $m) && $method === 'PATCH') 
     $isSuper = $actor['role'] === 'super-admin';
     $isMgrOk = $actor['role'] === 'branch-manager' && $target['role'] !== 'super-admin' && (int) $target['branch_id'] === scopeActorBranchId($actor);
     if (!$isSelf && !$isSuper && !$isMgrOk) respond(['error' => 'Forbidden'], 403);
-    $pdo->prepare('UPDATE users SET password_hash = ?, password_configured = 1 WHERE id = ?')->execute([password_hash($pw, PASSWORD_BCRYPT), $uid]);
+    $pdo->prepare('UPDATE users SET password_hash = ?, password_configured = 1 WHERE id = ?')->execute([nexgenHashPassword($pw), $uid]);
     respond(['ok' => true]);
 }
 
@@ -1635,10 +1720,30 @@ if ($route === '/branches' && $method === 'POST') {
     $services = trim((string) ($b['servicesSummary'] ?? 'FTTH Fiber Broadband, Business Dedicated Internet, Local Support & Maintenance'));
     $notes = trim((string) ($b['invoiceNotes'] ?? ''));
     $bankText = trim((string) ($b['bankAccountsText'] ?? ''));
+    $latVal = null;
+    $lngVal = null;
+    if (array_key_exists('latitude', $b) && $b['latitude'] !== null && $b['latitude'] !== '' && array_key_exists('longitude', $b) && $b['longitude'] !== null && $b['longitude'] !== '') {
+        if (!is_numeric($b['latitude']) || !is_numeric($b['longitude'])) {
+            respond(['error' => 'Invalid branch GPS coordinates.'], 400);
+        }
+        $candLat = (float) $b['latitude'];
+        $candLng = (float) $b['longitude'];
+        if ($candLat < -90 || $candLat > 90 || $candLng < -180 || $candLng > 180) {
+            respond(['error' => 'Latitude must be -90..90 and longitude must be -180..180.'], 400);
+        }
+        $latVal = round($candLat, 6);
+        $lngVal = round($candLng, 6);
+    } else {
+        $fallbackCoords = lookupPakistanCityCoordsPhp($city);
+        if ($fallbackCoords !== null) {
+            $latVal = $fallbackCoords['lat'];
+            $lngVal = $fallbackCoords['lng'];
+        }
+    }
     $pdo->prepare(
-        'INSERT INTO branches (name, code, prefix, city, address, phone, email, smtp_json, whatsapp_json, payment_gateway_json, social_links_json, allowed_modules_json, services_summary, invoice_notes, bank_accounts_text, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)'
-    )->execute([$name, $code, $prefix, $city, $address, $phone, $email, $smtp, $wa, $pg, '{}', $mods, $services, $notes, $bankText]);
+        'INSERT INTO branches (name, code, prefix, city, address, phone, email, latitude, longitude, smtp_json, whatsapp_json, payment_gateway_json, social_links_json, allowed_modules_json, services_summary, invoice_notes, bank_accounts_text, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)'
+    )->execute([$name, $code, $prefix, $city, $address, $phone, $email, $latVal, $lngVal, $smtp, $wa, $pg, '{}', $mods, $services, $notes, $bankText]);
     $newId = (int) $pdo->lastInsertId();
     $bStmt = $pdo->prepare('SELECT * FROM branches WHERE id = ?');
     $bStmt->execute([$newId]);
@@ -1662,6 +1767,26 @@ if (preg_match('#^/branches/(\d+)$#', $route, $m) && $method === 'PATCH') {
         if (array_key_exists($jsonKey, $b) && is_string($b[$jsonKey])) {
             $fields[] = "`{$col}` = ?";
             $params[] = trim($b[$jsonKey]);
+        }
+    }
+    if (array_key_exists('latitude', $b) || array_key_exists('longitude', $b)) {
+        $hasLat = array_key_exists('latitude', $b) && $b['latitude'] !== null && $b['latitude'] !== '';
+        $hasLng = array_key_exists('longitude', $b) && $b['longitude'] !== null && $b['longitude'] !== '';
+        if (!$hasLat && !$hasLng) {
+            $fields[] = 'latitude = NULL';
+            $fields[] = 'longitude = NULL';
+        } elseif ($hasLat && $hasLng && is_numeric($b['latitude']) && is_numeric($b['longitude'])) {
+            $candLat = (float) $b['latitude'];
+            $candLng = (float) $b['longitude'];
+            if ($candLat < -90 || $candLat > 90 || $candLng < -180 || $candLng > 180) {
+                respond(['error' => 'Invalid branch GPS coordinates.'], 400);
+            }
+            $fields[] = 'latitude = ?';
+            $params[] = round($candLat, 6);
+            $fields[] = 'longitude = ?';
+            $params[] = round($candLng, 6);
+        } else {
+            respond(['error' => 'Both latitude and longitude must be valid numbers (or both empty).'], 400);
         }
     }
     foreach (['smtp' => 'smtp_json', 'whatsapp' => 'whatsapp_json', 'paymentGateway' => 'payment_gateway_json', 'socialLinks' => 'social_links_json'] as $jsonKey => $col) {
@@ -2137,7 +2262,7 @@ if ($route === '/auth/register' && $method === 'POST') {
     $pdo->prepare("INSERT INTO customers (branch_id, customer_code, name, email, phone, cnic, address, area_id, package_id, connection_type, radius_username, status, connection_phase, billing_day, radius_expiry, kyc_verified, profile_completed, approval_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PPPoE', ?, 'pending', 'requested', 1, ?, 0, 1, 'pending_approval')")
         ->execute([$branchId, $code, $name, $email, $phone, $cnic !== '' ? $cnic : 'Pending', $address, $areaId, $packageId, $radiusUser, $expiry]);
     $custId = (int) $pdo->lastInsertId();
-    $hash = password_hash($password, PASSWORD_BCRYPT);
+    $hash = nexgenHashPassword($password);
     $pdo->prepare("INSERT INTO users (branch_id, customer_id, role, name, email, phone, password_hash, is_active, approval_status) VALUES (?, ?, 'customer', ?, ?, ?, ?, 0, 'pending')")
         ->execute([$branchId, $custId, $name, $email, $phone, $hash]);
     pushNotifPhp($pdo, $branchId, 'branch-manager', 'New Customer Registration', "{$name} ({$code}) registered online and is awaiting approval.", 'customer', null, null, 'users');
@@ -2241,7 +2366,7 @@ if ($route === '/onboarding/ncr' && $method === 'POST') {
     $pdo->prepare('INSERT INTO customers (branch_id, customer_code, name, father_name, email, phone, cnic, city, province, postal_code, address, area_id, package_id, connection_type, radius_username, status, connection_phase, billing_day, radius_expiry, kyc_verified, profile_completed, cnic_front_data_url, cnic_back_data_url, gps_lat, gps_lng, gps_accuracy_meters, gps_captured_at, created_by_user_id, created_by_role, approval_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         ->execute([$branchId, $code, $fullName, trim((string) ($b['fatherName'] ?? '')), $email, $mobile, $cnic, $city, trim((string) ($b['province'] ?? 'Punjab')), trim((string) ($b['postalCode'] ?? '')), $address, !empty($b['areaId']) ? (int) $b['areaId'] : null, $pkgId, $b['connectionType'] ?? 'PPPoE', $code, $status, $phase, gmdate('Y-m-d', strtotime('+30 days')), $isStaff ? 0 : 1, (string) ($b['cnicFrontDataUrl'] ?? ''), (string) ($b['cnicBackDataUrl'] ?? ''), $gpsLat, $gpsLng, $gpsAcc, $gpsLat !== null ? gmdate('Y-m-d H:i:s') : null, (int) $actor['user_id'], $actor['role'], $approvalState]);
     $custId = (int) $pdo->lastInsertId();
-    $hash = password_hash($portalPass, PASSWORD_BCRYPT);
+    $hash = nexgenHashPassword($portalPass);
     $pdo->prepare("INSERT INTO users (branch_id, customer_id, role, name, email, phone, password_hash, is_active, approval_status) VALUES (?, ?, 'customer', ?, ?, ?, ?, ?, ?)")
         ->execute([$branchId, $custId, $fullName, $email, $mobile, $hash, $isStaff ? 0 : 1, $isStaff ? 'pending' : 'approved']);
     $uId = (int) $pdo->lastInsertId();
@@ -2688,6 +2813,714 @@ if ($route === '/whatsapp/send' && $method === 'POST') {
     $pdo->prepare('INSERT INTO whatsapp_logs (branch_id, customer_id, direction, phone_number, message_type, content, meta_message_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         ->execute([$targetBranchId, !empty($b['customerId']) ? (int) $b['customerId'] : null, 'outbound', $phone, (string) ($b['messageType'] ?? 'chat'), $content, $metaId, $deliveryStatus]);
     respond(['id' => (int) $pdo->lastInsertId(), 'branchId' => $targetBranchId, 'status' => $deliveryStatus, 'metaMessageId' => $metaId], 201);
+}
+
+// ---------- GEOCODING, PAYMENT WEBHOOKS & BILLING AUTOMATION ----------
+function lookupPakistanCityCoordsPhp(string $city): ?array {
+    $map = [
+        'sargodha' => ['lat' => 32.0836, 'lng' => 72.6711],
+        'bhagtanwala' => ['lat' => 32.0604, 'lng' => 72.9367],
+        'silanwali' => ['lat' => 31.8253, 'lng' => 72.5419],
+        'sillanwali' => ['lat' => 31.8253, 'lng' => 72.5419],
+        'bhalwal' => ['lat' => 32.2651, 'lng' => 72.8981],
+        'kot momin' => ['lat' => 32.1879, 'lng' => 73.0282],
+        'kotmomin' => ['lat' => 32.1879, 'lng' => 73.0282],
+        'shahpur' => ['lat' => 32.2873, 'lng' => 72.4673],
+        'sahiwal' => ['lat' => 30.6682, 'lng' => 73.1114],
+        'lahore' => ['lat' => 31.5204, 'lng' => 74.3587],
+        'islamabad' => ['lat' => 33.6844, 'lng' => 73.0479],
+        'rawalpindi' => ['lat' => 33.5651, 'lng' => 73.0169],
+        'faisalabad' => ['lat' => 31.4504, 'lng' => 73.1350],
+        'multan' => ['lat' => 30.1575, 'lng' => 71.5249],
+        'gujranwala' => ['lat' => 32.1877, 'lng' => 74.1945],
+        'gujrat' => ['lat' => 32.5731, 'lng' => 74.0750],
+        'jhang' => ['lat' => 31.2781, 'lng' => 72.3317],
+        'khushab' => ['lat' => 32.2967, 'lng' => 72.3525],
+        'jauharabad' => ['lat' => 32.2902, 'lng' => 72.2818],
+        'mianwali' => ['lat' => 32.5839, 'lng' => 71.5370],
+        'karachi' => ['lat' => 24.8607, 'lng' => 67.0011],
+        'peshawar' => ['lat' => 34.0151, 'lng' => 71.5249],
+        'quetta' => ['lat' => 30.1798, 'lng' => 66.9750],
+        'sialkot' => ['lat' => 32.4945, 'lng' => 74.5229],
+        'bahawalpur' => ['lat' => 29.3956, 'lng' => 71.6836],
+        'chakwal' => ['lat' => 32.9328, 'lng' => 72.8630],
+        'jhelum' => ['lat' => 32.9425, 'lng' => 73.7257],
+        'sheikhupura' => ['lat' => 31.7167, 'lng' => 73.9850],
+        'kasur' => ['lat' => 31.1179, 'lng' => 74.4408],
+        'okara' => ['lat' => 30.8138, 'lng' => 73.4534],
+        'hafizabad' => ['lat' => 32.0709, 'lng' => 73.6880],
+        'chiniot' => ['lat' => 31.7200, 'lng' => 72.9789],
+        'toba tek singh' => ['lat' => 30.9709, 'lng' => 72.4826],
+        'abbottabad' => ['lat' => 34.1688, 'lng' => 73.2215],
+        'hyderabad' => ['lat' => 25.3960, 'lng' => 68.3578],
+        'sukkur' => ['lat' => 27.7052, 'lng' => 68.8574],
+    ];
+    $key = strtolower(trim((string) preg_replace('/\s+/', ' ', $city)));
+    if ($key === '') return null;
+    if (isset($map[$key])) return $map[$key];
+    foreach ($map as $name => $coords) {
+        if (str_contains($key, $name) || str_contains($name, $key)) {
+            return $coords;
+        }
+    }
+    return null;
+}
+
+function readPaymentSecretsPhp(): array {
+    $file = dirname(__DIR__) . '/storage/payment-secrets.json';
+    if (!is_file($file)) return [];
+    $data = json_decode((string) file_get_contents($file), true);
+    return is_array($data) ? $data : [];
+}
+
+function writePaymentSecretsPhp(array $secrets): void {
+    $dir = dirname(__DIR__) . '/storage';
+    if (!is_dir($dir)) mkdir($dir, 0750, true);
+    $file = $dir . '/payment-secrets.json';
+    file_put_contents($file, json_encode($secrets, JSON_PRETTY_PRINT));
+    @chmod($file, 0600);
+}
+
+function settleVerifiedPaymentPhp(PDO $pdo, string $provider, string $txnRef, string $orderRef, int $amountPKR, ?int $branchFilter): array {
+    $invSql = 'SELECT * FROM invoices WHERE (UPPER(invoice_number) = UPPER(?) OR id = ?)';
+    $invParams = [$orderRef, ctype_digit($orderRef) ? (int) $orderRef : -1];
+    if ($branchFilter !== null) {
+        $invSql .= ' AND branch_id = ?';
+        $invParams[] = $branchFilter;
+    }
+    $invSql .= ' LIMIT 1';
+    $invStmt = $pdo->prepare($invSql);
+    $invStmt->execute($invParams);
+    $inv = $invStmt->fetch();
+    if ($inv && !in_array((string) $inv['status'], ['paid', 'void'], true)) {
+        $pdo->prepare('UPDATE invoices SET status = ?, paid_at = NOW(), payment_method = ?, transaction_id = ? WHERE id = ?')
+            ->execute(['paid', $provider, $txnRef, (int) $inv['id']]);
+        $cStmt = $pdo->prepare('SELECT * FROM customers WHERE id = ? LIMIT 1');
+        $cStmt->execute([(int) $inv['customer_id']]);
+        $cust = $cStmt->fetch();
+        if ($cust) {
+            $newStatus = $cust['status'] === 'suspended' ? 'active' : (string) $cust['status'];
+            $baseTs = (!empty($cust['radius_expiry']) && strtotime((string) $cust['radius_expiry']) > time())
+                ? strtotime((string) $cust['radius_expiry'])
+                : time();
+            $newExpiry = gmdate('Y-m-d', $baseTs + (30 * 86400));
+            $pdo->prepare('UPDATE customers SET status = ?, connection_phase = ?, radius_expiry = ? WHERE id = ?')
+                ->execute([$newStatus, 'active', $newExpiry, (int) $cust['id']]);
+            $paidAmt = $amountPKR > 0 ? $amountPKR : (int) round((float) $inv['total_amount']);
+            $pdo->prepare('INSERT INTO payment_records (branch_id, customer_id, invoice_id, invoice_number, purpose, amount, method, transaction_ref, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([(int) $inv['branch_id'], (int) $cust['id'], (int) $inv['id'], (string) $inv['invoice_number'], 'invoice', $paidAmt, $provider, $txnRef, 'completed', 'Auto-settled via verified ' . strtoupper($provider) . ' webhook']);
+            auditLog($pdo, (int) $inv['branch_id'], strtoupper($provider) . ' Webhook', 'super-admin', 'WEBHOOK_INVOICE_PAID', 'invoice', (string) $inv['invoice_number'], "Verified payment {$txnRef} (PKR {$paidAmt})");
+        }
+        return ['matched' => 'invoice', 'id' => (int) $inv['id'], 'reference' => (string) $inv['invoice_number']];
+    }
+
+    $pcrSql = 'SELECT * FROM package_change_requests WHERE UPPER(mpin_request_ref) = UPPER(?) AND status = ?';
+    $pcrParams = [$orderRef, 'pending_mpin'];
+    if ($branchFilter !== null) {
+        $pcrSql .= ' AND branch_id = ?';
+        $pcrParams[] = $branchFilter;
+    }
+    $pcrSql .= ' LIMIT 1';
+    $pcrStmt = $pdo->prepare($pcrSql);
+    $pcrStmt->execute($pcrParams);
+    $pcr = $pcrStmt->fetch();
+    if ($pcr) {
+        $pdo->prepare('UPDATE package_change_requests SET status = ?, responded_at = NOW() WHERE id = ?')
+            ->execute(['approved', (int) $pcr['id']]);
+        $pdo->prepare('UPDATE customers SET package_id = ? WHERE id = ?')
+            ->execute([(int) $pcr['to_package_id'], (int) $pcr['customer_id']]);
+        return ['matched' => 'package_change', 'id' => (int) $pcr['id'], 'reference' => (string) $pcr['mpin_request_ref']];
+    }
+    return ['matched' => 'none', 'id' => null, 'reference' => $orderRef];
+}
+
+if ($route === '/geo/geocode' && $method === 'GET') {
+    $q = substr(trim((string) ($_GET['q'] ?? '')), 0, 180);
+    if ($q === '') respond(['error' => 'Query parameter q is required.'], 400);
+    if (function_exists('curl_init')) {
+        $apiUrl = 'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=pk&limit=5&q=' . rawurlencode($q);
+        $ch = curl_init($apiUrl);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 6,
+            CURLOPT_HTTPHEADER => ['Accept: application/json', 'User-Agent: NexGenTelecom-ISP-Platform/1.0'],
+        ]);
+        $resp = curl_exec($ch);
+        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($resp !== false && $httpCode >= 200 && $httpCode < 300) {
+            $items = json_decode((string) $resp, true);
+            if (is_array($items) && count($items) > 0) {
+                $results = [];
+                foreach ($items as $item) {
+                    $addr = is_array($item['address'] ?? null) ? $item['address'] : [];
+                    $results[] = [
+                        'displayName' => (string) ($item['display_name'] ?? $q),
+                        'lat' => (float) ($item['lat'] ?? 0),
+                        'lng' => (float) ($item['lon'] ?? 0),
+                        'city' => (string) ($addr['city'] ?? $addr['town'] ?? $addr['village'] ?? $addr['county'] ?? ''),
+                    ];
+                }
+                respond(['source' => 'nominatim', 'results' => $results]);
+            }
+        }
+    }
+    $local = lookupPakistanCityCoordsPhp($q);
+    if ($local !== null) {
+        respond([
+            'source' => 'local_directory',
+            'results' => [['displayName' => "{$q} (City Center)", 'lat' => $local['lat'], 'lng' => $local['lng'], 'city' => $q]],
+        ]);
+    }
+    respond(['source' => 'none', 'results' => []]);
+}
+
+if (preg_match('#^/branches/(\d+)/payment-secrets$#', $route, $m) && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager'], true)) respond(['error' => 'Forbidden'], 403);
+    $targetId = (int) $m[1];
+    if ($actor['role'] !== 'super-admin' && scopeActorBranchId($actor) !== $targetId) {
+        respond(['error' => 'Branch isolation violation.'], 403);
+    }
+    $bStmt = $pdo->prepare('SELECT id, prefix FROM branches WHERE id = ? LIMIT 1');
+    $bStmt->execute([$targetId]);
+    $branch = $bStmt->fetch();
+    if (!$branch) respond(['error' => 'Branch not found.'], 404);
+    $b = getJsonBody();
+    $secrets = readPaymentSecretsPhp();
+    $prev = is_array($secrets[(string) $targetId] ?? null) ? $secrets[(string) $targetId] : [];
+    $jcSalt = isset($b['jazzcashIntegritySalt']) && is_string($b['jazzcashIntegritySalt']) ? trim($b['jazzcashIntegritySalt']) : '';
+    $epKey = isset($b['easypaisaHashKey']) && is_string($b['easypaisaHashKey']) ? trim($b['easypaisaHashKey']) : '';
+    if ($jcSalt !== '') $prev['jazzcashIntegritySalt'] = $jcSalt;
+    if ($epKey !== '') $prev['easypaisaHashKey'] = $epKey;
+    $secrets[(string) $targetId] = $prev;
+    writePaymentSecretsPhp($secrets);
+    auditLog($pdo, $targetId, $actor['name'], $actor['role'], 'UPDATE_PAYMENT_SECRETS', 'branch', (string) $branch['prefix'], 'Updated payment webhook verification secret(s) (write-only).');
+    respond([
+        'ok' => true,
+        'jazzcashSecretConfigured' => !empty($prev['jazzcashIntegritySalt']),
+        'easypaisaSecretConfigured' => !empty($prev['easypaisaHashKey']),
+    ]);
+}
+
+if ($route === '/webhooks/jazzcash' && $method === 'POST') {
+    nexgenCheckRateLimit($rootDir, 'webhooks', 120, 60);
+    $branchIdParam = isset($_GET['branchId']) && ctype_digit((string) $_GET['branchId']) ? (int) $_GET['branchId'] : null;
+    $secrets = readPaymentSecretsPhp();
+    $salt = ($branchIdParam !== null ? (string) ($secrets[(string) $branchIdParam]['jazzcashIntegritySalt'] ?? '') : '')
+        ?: trim((string) getenv('JAZZCASH_INTEGRITY_SALT'));
+    if ($salt === '') {
+        respond(['error' => 'JazzCash Integrity Salt is not configured on the server for this branch.'], 503);
+    }
+    $payload = getJsonBody();
+    if (empty($payload) && !empty($_POST)) $payload = $_POST;
+    $keys = array_filter(array_keys($payload), static function ($k) use ($payload) {
+        return str_starts_with((string) $k, 'pp_')
+            && $k !== 'pp_SecureHash'
+            && $k !== 'pp_SecureHash2'
+            && trim((string) ($payload[$k] ?? '')) !== '';
+    });
+    sort($keys, SORT_STRING);
+    $parts = [$salt];
+    foreach ($keys as $k) {
+        $parts[] = trim((string) $payload[$k]);
+    }
+    $canonical = implode('&', $parts);
+    $expectedHash = strtoupper(hash_hmac('sha256', $canonical, $salt));
+    $receivedHash = strtoupper(trim((string) ($payload['pp_SecureHash'] ?? $payload['secureHash'] ?? '')));
+    if ($receivedHash === '' || !hash_equals($expectedHash, $receivedHash)) {
+        respond(['error' => 'Invalid JazzCash pp_SecureHash signature.'], 401);
+    }
+    $respCode = trim((string) ($payload['pp_ResponseCode'] ?? $payload['responseCode'] ?? ''));
+    $statusStr = strtolower(trim((string) ($payload['status'] ?? '')));
+    $paid = $respCode === '000' || $respCode === '00' || $statusStr === 'paid';
+    if (!$paid) {
+        respond(['ok' => true, 'settled' => false, 'status' => (string) ($payload['pp_ResponseMessage'] ?? $respCode)]);
+    }
+    $txnRef = trim((string) ($payload['pp_TxnRefNo'] ?? $payload['txnRefNo'] ?? '')) ?: ('JC-' . time());
+    $orderRef = trim((string) ($payload['pp_BillReference'] ?? $payload['billReference'] ?? $txnRef));
+    $rawAmt = (float) ($payload['pp_Amount'] ?? $payload['amount'] ?? 0);
+    $amountPKR = (isset($payload['pp_Amount']) && floor($rawAmt) === $rawAmt && $rawAmt >= 10000)
+        ? (int) round($rawAmt / 100)
+        : (int) round($rawAmt);
+    $outcome = settleVerifiedPaymentPhp($pdo, 'jazzcash', $txnRef, $orderRef, $amountPKR, $branchIdParam);
+    respond(['ok' => true, 'settled' => $outcome['matched'] !== 'none', 'outcome' => $outcome]);
+}
+
+if ($route === '/webhooks/easypaisa' && $method === 'POST') {
+    nexgenCheckRateLimit($rootDir, 'webhooks', 120, 60);
+    $branchIdParam = isset($_GET['branchId']) && ctype_digit((string) $_GET['branchId']) ? (int) $_GET['branchId'] : null;
+    $secrets = readPaymentSecretsPhp();
+    $hashKey = ($branchIdParam !== null ? (string) ($secrets[(string) $branchIdParam]['easypaisaHashKey'] ?? '') : '')
+        ?: trim((string) getenv('EASYPAISA_HASH_KEY'));
+    if ($hashKey === '') {
+        respond(['error' => 'EasyPaisa Hash Key is not configured on the server for this branch.'], 503);
+    }
+    $payload = getJsonBody();
+    if (empty($payload) && !empty($_POST)) $payload = $_POST;
+    $canonical = implode('&', [
+        'orderId=' . trim((string) ($payload['orderId'] ?? '')),
+        'storeId=' . trim((string) ($payload['storeId'] ?? '')),
+        'transactionAmount=' . trim((string) ($payload['transactionAmount'] ?? '')),
+        'transactionStatus=' . trim((string) ($payload['transactionStatus'] ?? '')),
+        'transactionId=' . trim((string) ($payload['transactionId'] ?? '')),
+    ]);
+    $expectedHash = strtoupper(hash_hmac('sha256', $canonical, $hashKey));
+    $receivedHash = strtoupper(trim((string) ($payload['merchantHashedReq'] ?? $payload['signature'] ?? '')));
+    if ($receivedHash === '' || !hash_equals($expectedHash, $receivedHash)) {
+        respond(['error' => 'Invalid EasyPaisa webhook signature.'], 401);
+    }
+    $statusRaw = strtoupper(trim((string) ($payload['transactionStatus'] ?? $payload['status'] ?? '')));
+    $paid = in_array($statusRaw, ['PAID', 'SUCCESS', '0000', 'COMPLETED'], true);
+    if (!$paid) {
+        respond(['ok' => true, 'settled' => false, 'status' => $statusRaw]);
+    }
+    $txnRef = trim((string) ($payload['transactionId'] ?? $payload['paymentToken'] ?? '')) ?: ('EP-' . time());
+    $orderRef = trim((string) ($payload['orderId'] ?? $payload['billReference'] ?? $txnRef));
+    $amountPKR = (int) round((float) ($payload['transactionAmount'] ?? $payload['amount'] ?? 0));
+    $outcome = settleVerifiedPaymentPhp($pdo, 'easypaisa', $txnRef, $orderRef, $amountPKR, $branchIdParam);
+    respond(['ok' => true, 'settled' => $outcome['matched'] !== 'none', 'outcome' => $outcome]);
+}
+
+if ($route === '/billing/run-reminders' && $method === 'POST') {
+    $actor = requireAuth($pdo);
+    if (!in_array($actor['role'], ['super-admin', 'branch-manager', 'billing-officer'], true)) {
+        respond(['error' => 'Forbidden'], 403);
+    }
+    $b = getJsonBody();
+    $targetBranchId = $actor['role'] === 'super-admin'
+        ? (!empty($b['branchId']) ? (int) $b['branchId'] : null)
+        : (int) scopeActorBranchId($actor);
+    $billingMonth = trim((string) ($b['billingMonth'] ?? gmdate('Y-m')));
+    if (!preg_match('/^\d{4}-\d{2}$/', $billingMonth)) $billingMonth = gmdate('Y-m');
+    $generateMissing = !array_key_exists('generateMissing', $b) || (bool) $b['generateMissing'];
+    $graceDays = max(0, min(60, (int) ($b['graceDays'] ?? 5)));
+    $autoSuspend = !empty($b['autoSuspend']);
+
+    $bQuery = $targetBranchId === null
+        ? $pdo->query('SELECT * FROM branches WHERE is_active = 1')->fetchAll()
+        : (function () use ($pdo, $targetBranchId) { $s = $pdo->prepare('SELECT * FROM branches WHERE id = ?'); $s->execute([$targetBranchId]); return $s->fetchAll(); })();
+    $branchesById = [];
+    foreach ($bQuery as $br) {
+        $branchesById[(int) $br['id']] = $br;
+    }
+
+    $generatedInvoices = 0;
+    if ($generateMissing) {
+        $monthTag = str_replace('-', '', $billingMonth);
+        // Batch-fetch packages & existing invoices once to eliminate N+1 queries
+        $pkgMap = [];
+        foreach ($pdo->query('SELECT id, price, tax_percent FROM packages')->fetchAll() as $pRow) {
+            $pkgMap[(int) $pRow['id']] = $pRow;
+        }
+        $existingInvMap = [];
+        $exStmt = $pdo->prepare('SELECT customer_id FROM invoices WHERE billing_month = ? AND status != ?');
+        $exStmt->execute([$billingMonth, 'void']);
+        foreach ($exStmt->fetchAll() as $exRow) {
+            $existingInvMap[(int) $exRow['customer_id']] = true;
+        }
+        $cntMap = [];
+        $cAgg = $pdo->prepare('SELECT branch_id, COUNT(*) AS cnt FROM invoices WHERE billing_month = ? GROUP BY branch_id');
+        $cAgg->execute([$billingMonth]);
+        foreach ($cAgg->fetchAll() as $cr) {
+            $cntMap[(int) $cr['branch_id']] = (int) $cr['cnt'];
+        }
+        $insertInv = $pdo->prepare('INSERT INTO invoices (branch_id, invoice_number, customer_id, billing_month, amount, tax_amount, discount_amount, total_amount, status, issue_date, due_date) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)');
+        $issueDate = gmdate('Y-m-d');
+        $dueDate = gmdate('Y-m-d', time() + 7 * 86400);
+
+        foreach ($branchesById as $bid => $br) {
+            $cStmt = $pdo->prepare('SELECT id, package_id FROM customers WHERE branch_id = ? AND status = ?');
+            $cStmt->execute([$bid, 'active']);
+            $seq = $cntMap[$bid] ?? 0;
+            foreach ($cStmt->fetchAll() as $cust) {
+                $cid = (int) $cust['id'];
+                if (isset($existingInvMap[$cid])) continue;
+                $pkg = $pkgMap[(int) $cust['package_id']] ?? null;
+                if (!$pkg) continue;
+                $subtotal = (float) $pkg['price'];
+                $taxAmt = round($subtotal * ((float) ($pkg['tax_percent'] ?? 0) / 100), 2);
+                $totalAmt = round($subtotal + $taxAmt, 2);
+                $seq++;
+                $invNum = sprintf('%s-INV-%s-%04d', (string) $br['prefix'], $monthTag, $seq);
+                $insertInv->execute([$bid, $invNum, $cid, $billingMonth, $subtotal, $taxAmt, $totalAmt, 'issued', $issueDate, $dueDate]);
+                $existingInvMap[$cid] = true;
+                $generatedInvoices++;
+            }
+        }
+    }
+
+    $invSql = 'SELECT i.*, c.name AS customer_name, c.phone AS customer_phone, c.status AS customer_status FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.status IN (?, ?)';
+    $invParams = ['issued', 'overdue'];
+    if ($targetBranchId !== null) {
+        $invSql .= ' AND i.branch_id = ?';
+        $invParams[] = $targetBranchId;
+    }
+    $invStmt = $pdo->prepare($invSql);
+    $invStmt->execute($invParams);
+    $openInvoices = $invStmt->fetchAll();
+
+    $todayUtc = strtotime(gmdate('Y-m-d') . 'T00:00:00Z');
+    $waSecrets = readWaSecretsPhp();
+    $overdueFlagged = 0;
+    $remindersSent = 0;
+    $remindersQueued = 0;
+    $suspendedCount = 0;
+
+    foreach ($openInvoices as $inv) {
+        $dueTs = strtotime(substr((string) $inv['due_date'], 0, 10) . 'T00:00:00Z');
+        if ($dueTs === false) continue;
+        $daysOverdue = (int) floor(($todayUtc - $dueTs) / 86400);
+        if ($daysOverdue <= 0) continue;
+
+        if ($inv['status'] === 'issued') {
+            $pdo->prepare('UPDATE invoices SET status = ? WHERE id = ?')->execute(['overdue', (int) $inv['id']]);
+            $overdueFlagged++;
+        }
+        $didSuspend = false;
+        if ($autoSuspend && $inv['customer_status'] === 'active' && $daysOverdue >= $graceDays) {
+            $pdo->prepare('UPDATE customers SET status = ? WHERE id = ?')->execute(['suspended', (int) $inv['customer_id']]);
+            $suspendedCount++;
+            $didSuspend = true;
+        }
+        $bid = (int) $inv['branch_id'];
+        $br = $branchesById[$bid] ?? null;
+        $branchName = $br ? (string) $br['name'] : 'NexGen Telecom';
+        $amtFmt = 'Rs ' . number_format((float) $inv['total_amount'], 0);
+        $msg = $didSuspend
+            ? "Dear {$inv['customer_name']}, your NexGen Telecom ({$branchName}) fiber connection has been temporarily suspended due to overdue invoice {$inv['invoice_number']} ({$amtFmt}, due {$inv['due_date']}, {$daysOverdue} day(s) overdue). Please pay via EasyPaisa, JazzCash, or Bank transfer for instant reactivation."
+            : "Reminder from {$branchName}: Dear {$inv['customer_name']}, invoice {$inv['invoice_number']} for {$amtFmt} (due {$inv['due_date']}) is {$daysOverdue} day(s) overdue. Kindly clear payment to avoid service interruption.";
+
+        $status = 'queued';
+        $wa = $br ? json_decode((string) ($br['whatsapp_json'] ?? '{}'), true) : [];
+        $bridgeUrl = is_array($wa) ? trim((string) ($wa['bridgeUrl'] ?? '')) : '';
+        if ($bridgeUrl !== '' && isSafeBridgeUrlPhp($bridgeUrl) && function_exists('curl_init')) {
+            $apiKey = (string) ($waSecrets[(string) $bid] ?? '');
+            $sessionName = (string) ($wa['sessionName'] ?? ('ngt-' . strtolower((string) ($br['code'] ?? 'hq'))));
+            $ch = curl_init($bridgeUrl . '/api/sessions/' . rawurlencode($sessionName) . '/send');
+            $headers = ['Content-Type: application/json'];
+            if ($apiKey !== '') {
+                $headers[] = "Authorization: Bearer {$apiKey}";
+                $headers[] = "X-Api-Key: {$apiKey}";
+            }
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 8,
+                CURLOPT_HTTPHEADER => $headers,
+                CURLOPT_POSTFIELDS => json_encode(['to' => (string) $inv['customer_phone'], 'message' => $msg]),
+            ]);
+            curl_exec($ch);
+            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($httpCode >= 200 && $httpCode < 300) {
+                $status = 'sent';
+                $remindersSent++;
+            } else {
+                $status = 'failed';
+            }
+        } else {
+            $remindersQueued++;
+        }
+        $pdo->prepare('INSERT INTO whatsapp_logs (branch_id, customer_id, direction, phone_number, message_type, content, meta_message_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$bid, (int) $inv['customer_id'], 'outbound', (string) $inv['customer_phone'], $didSuspend ? 'suspension' : 'invoice', $msg, 'wa.auto.' . time() . '.' . $inv['id'], $status]);
+    }
+
+    auditLog($pdo, $targetBranchId, $actor['name'], $actor['role'], 'BILLING_AUTOMATION_RUN', 'invoice', $billingMonth, "Generated {$generatedInvoices}, overdue {$overdueFlagged}, sent {$remindersSent}, queued {$remindersQueued}, suspended {$suspendedCount}");
+    respond([
+        'ok' => true,
+        'billingMonth' => $billingMonth,
+        'generatedInvoices' => $generatedInvoices,
+        'overdueFlagged' => $overdueFlagged,
+        'remindersSent' => $remindersSent,
+        'remindersQueued' => $remindersQueued,
+        'suspendedCount' => $suspendedCount,
+    ]);
+}
+
+if (str_starts_with($route, '/admin/code/')) {
+    $actor = requireAuth($pdo);
+    if ($actor['role'] !== 'super-admin') {
+        respond(['error' => 'Only Super Admin can access Code Studio & AI Upgrades.'], 403);
+    }
+    respond([
+        'error' => 'Live AI Code Studio editing is enabled in the Node.js workspace/staging server only and intentionally disabled on compiled Hostinger shared hosting.',
+    ], 501);
+}
+
+// ---------- PAGINATED V2 APIS (N+1-FREE) ----------
+if ($route === '/v2/customers' && $method === 'GET') {
+    $actor = requireAuth($pdo);
+    $page = max(1, (int) ($_GET['page'] ?? 1));
+    $limit = max(1, min(100, (int) ($_GET['limit'] ?? 25)));
+    $offset = ($page - 1) * $limit;
+    $search = trim((string) ($_GET['search'] ?? ''));
+    $status = trim((string) ($_GET['status'] ?? ''));
+    $where = [];
+    $params = [];
+    if ($actor['role'] !== 'super-admin') {
+        $where[] = 'c.branch_id = ?';
+        $params[] = (int) scopeActorBranchId($actor);
+    } elseif (!empty($_GET['branchId'])) {
+        $where[] = 'c.branch_id = ?';
+        $params[] = (int) $_GET['branchId'];
+    }
+    if ($status !== '' && $status !== 'all') {
+        $where[] = 'c.status = ?';
+        $params[] = $status;
+    }
+    if ($search !== '') {
+        $like = '%' . $search . '%';
+        $where[] = '(c.name LIKE ? OR c.customer_code LIKE ? OR c.phone LIKE ? OR c.radius_username LIKE ?)';
+        array_push($params, $like, $like, $like, $like);
+    }
+    $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+    $cnt = $pdo->prepare("SELECT COUNT(*) FROM customers c {$whereSql}");
+    $cnt->execute($params);
+    $total = (int) $cnt->fetchColumn();
+    $sql = "SELECT c.*, b.name AS branch_name, p.name AS package_name FROM customers c LEFT JOIN branches b ON b.id = c.branch_id LEFT JOIN packages p ON p.id = c.package_id {$whereSql} ORDER BY c.id DESC LIMIT {$limit} OFFSET {$offset}";
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $totalPages = max(1, (int) ceil($total / $limit));
+    respond([
+        'items' => $stmt->fetchAll(),
+        'pagination' => ['page' => $page, 'limit' => $limit, 'total' => $total, 'totalPages' => $totalPages, 'hasPrev' => $page > 1, 'hasNext' => $page < $totalPages],
+    ]);
+}
+
+if ($route === '/v2/invoices' && $method === 'GET') {
+    $actor = requireAuth($pdo);
+    $page = max(1, (int) ($_GET['page'] ?? 1));
+    $limit = max(1, min(100, (int) ($_GET['limit'] ?? 25)));
+    $offset = ($page - 1) * $limit;
+    $status = trim((string) ($_GET['status'] ?? ''));
+    $where = [];
+    $params = [];
+    if ($actor['role'] === 'customer') {
+        $where[] = 'i.customer_id = ?';
+        $params[] = (int) ($actor['customer_id'] ?? 0);
+    } elseif ($actor['role'] !== 'super-admin') {
+        $where[] = 'i.branch_id = ?';
+        $params[] = (int) scopeActorBranchId($actor);
+    }
+    if ($status !== '' && $status !== 'all') {
+        $where[] = 'i.status = ?';
+        $params[] = $status;
+    }
+    $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+    $cnt = $pdo->prepare("SELECT COUNT(*) FROM invoices i {$whereSql}");
+    $cnt->execute($params);
+    $total = (int) $cnt->fetchColumn();
+    $sql = "SELECT i.*, c.name AS customer_name, c.customer_code, b.name AS branch_name FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN branches b ON b.id = i.branch_id {$whereSql} ORDER BY i.id DESC LIMIT {$limit} OFFSET {$offset}";
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $totalPages = max(1, (int) ceil($total / $limit));
+    respond([
+        'items' => $stmt->fetchAll(),
+        'pagination' => ['page' => $page, 'limit' => $limit, 'total' => $total, 'totalPages' => $totalPages, 'hasPrev' => $page > 1, 'hasNext' => $page < $totalPages],
+    ]);
+}
+
+if ($route === '/v2/audit-logs' && $method === 'GET') {
+    $actor = requireAuth($pdo);
+    $page = max(1, (int) ($_GET['page'] ?? 1));
+    $limit = max(1, min(100, (int) ($_GET['limit'] ?? 30)));
+    $offset = ($page - 1) * $limit;
+    $where = '';
+    $params = [];
+    if ($actor['role'] !== 'super-admin') {
+        $where = 'WHERE branch_id = ?';
+        $params[] = (int) scopeActorBranchId($actor);
+    }
+    $cnt = $pdo->prepare("SELECT COUNT(*) FROM audit_logs {$where}");
+    $cnt->execute($params);
+    $total = (int) $cnt->fetchColumn();
+    $stmt = $pdo->prepare("SELECT * FROM audit_logs {$where} ORDER BY id DESC LIMIT {$limit} OFFSET {$offset}");
+    $stmt->execute($params);
+    $totalPages = max(1, (int) ceil($total / $limit));
+    respond([
+        'items' => $stmt->fetchAll(),
+        'pagination' => ['page' => $page, 'limit' => $limit, 'total' => $total, 'totalPages' => $totalPages, 'hasPrev' => $page > 1, 'hasNext' => $page < $totalPages],
+    ]);
+}
+
+// ---------- SUPER ADMIN SYSTEM OPS & GITHUB AUTO-UPDATER ----------
+if (str_starts_with($route, '/admin/system/')) {
+    $actor = requireAuth($pdo);
+    if ($actor['role'] !== 'super-admin') {
+        respond(['error' => 'Only Super Admin can access System Ops & Updates.'], 403);
+    }
+    $cfgFile = $rootDir . '/storage/github-updater.json';
+    $snapDir = $rootDir . '/storage/update-backups';
+    if (!is_dir($snapDir)) @mkdir($snapDir, 0750, true);
+    $readGhCfg = function () use ($cfgFile): array {
+        $def = ['repo' => '', 'branch' => 'main', 'currentVersion' => '1.0.0', 'lastCheckedAt' => null, 'lastInstalledCommit' => null];
+        if (!is_file($cfgFile)) return $def;
+        $d = json_decode((string) @file_get_contents($cfgFile), true);
+        return is_array($d) ? array_merge($def, $d) : $def;
+    };
+    $listSnaps = function () use ($snapDir): array {
+        $out = [];
+        foreach (glob($snapDir . '/snap-*.zip') ?: [] as $f) {
+            $out[] = ['id' => basename($f, '.zip'), 'createdAt' => gmdate('c', (int) filemtime($f)), 'sizeBytes' => (int) filesize($f)];
+        }
+        usort($out, fn($a, $b) => strcmp($b['createdAt'], $a['createdAt']));
+        return $out;
+    };
+
+    if ($route === '/admin/system/overview' && $method === 'GET') {
+        $gh = $readGhCfg();
+        respond([
+            'service' => [
+                'stateless' => true,
+                'phpVersion' => PHP_VERSION,
+                'passwordHashing' => defined('PASSWORD_ARGON2ID') ? 'argon2id' : 'bcrypt-fallback',
+                'compression' => 'apache-brotli-deflate',
+                'secureCookies' => 'HttpOnly; SameSite=None (HTTPS)',
+                'rateLimiting' => 'sliding-window-file',
+                'idempotency' => 'supported',
+                'zipArchiveAvailable' => class_exists('ZipArchive'),
+            ],
+            'github' => $gh,
+            'snapshots' => $listSnaps(),
+            'backups' => [],
+            'jobQueue' => ['pending' => 0, 'running' => 0, 'completed' => 0, 'failed' => 0],
+            'observability' => ['totalSampledRequests' => 0, 'p50Ms' => 0, 'p95Ms' => 0, 'p99Ms' => 0, 'routes' => [], 'recentSpans' => [], 'recentLogs' => []],
+            'cache' => ['backend' => 'php-opcache-or-host', 'redisConfigured' => false, 'redisConnected' => false, 'entries' => 0, 'hits' => 0, 'misses' => 0, 'hitRatePercent' => 0, 'lastRedisError' => null],
+            'circuitBreakers' => [],
+        ]);
+    }
+
+    if ($route === '/admin/system/github/config' && $method === 'POST') {
+        $b = getJsonBody();
+        $repo = trim((string) ($b['repo'] ?? ''));
+        $branch = trim((string) ($b['branch'] ?? 'main')) ?: 'main';
+        if ($repo !== '' && !preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repo)) {
+            respond(['error' => 'Repo must be in owner/repo format.'], 400);
+        }
+        $cfg = $readGhCfg();
+        $cfg['repo'] = $repo;
+        $cfg['branch'] = preg_replace('/[^A-Za-z0-9._\/-]/', '', $branch);
+        @file_put_contents($cfgFile, json_encode($cfg, JSON_PRETTY_PRINT), LOCK_EX);
+        respond(['ok' => true, 'config' => $cfg]);
+    }
+
+    if ($route === '/admin/system/github/check' && $method === 'GET') {
+        $cfg = $readGhCfg();
+        if (empty($cfg['repo'])) respond(['error' => 'Configure a GitHub owner/repo first.'], 400);
+        if (!function_exists('curl_init')) respond(['error' => 'PHP cURL extension is required for GitHub update checks.'], 500);
+        $url = 'https://api.github.com/repos/' . $cfg['repo'] . '/commits/' . rawurlencode($cfg['branch']);
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 12, CURLOPT_HTTPHEADER => ['User-Agent: NexGen-ISP-Updater', 'Accept: application/vnd.github+json']]);
+        $raw = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($code < 200 || $code >= 300 || !$raw) respond(['error' => "GitHub API returned HTTP {$code}."], 502);
+        $json = json_decode((string) $raw, true);
+        $latestSha = (string) ($json['sha'] ?? '');
+        $cfg['lastCheckedAt'] = gmdate('c');
+        @file_put_contents($cfgFile, json_encode($cfg, JSON_PRETTY_PRINT), LOCK_EX);
+        respond([
+            'repo' => $cfg['repo'],
+            'branch' => $cfg['branch'],
+            'currentCommit' => $cfg['lastInstalledCommit'],
+            'latestCommit' => $latestSha,
+            'latestMessage' => (string) ($json['commit']['message'] ?? ''),
+            'updateAvailable' => $latestSha !== '' && $latestSha !== ($cfg['lastInstalledCommit'] ?? ''),
+            'checkedAt' => $cfg['lastCheckedAt'],
+        ]);
+    }
+
+    if ($route === '/admin/system/github/install' && $method === 'POST') {
+        $cfg = $readGhCfg();
+        if (empty($cfg['repo'])) respond(['error' => 'Configure a GitHub owner/repo first.'], 400);
+        if (!class_exists('ZipArchive') || !function_exists('curl_init')) {
+            respond(['error' => 'Host PHP requires both ZipArchive and cURL extensions for auto-install.'], 500);
+        }
+        $snapId = 'snap-' . gmdate('Ymd-His');
+        $snapPath = $snapDir . '/' . $snapId . '.zip';
+        $backupZip = new ZipArchive();
+        if ($backupZip->open($snapPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            respond(['error' => 'Failed to create pre-update rollback snapshot.'], 500);
+        }
+        foreach (['index.html', 'index.php', 'api/index.php', '.htaccess'] as $rel) {
+            $full = $rootDir . '/' . $rel;
+            if (is_file($full)) $backupZip->addFile($full, $rel);
+        }
+        $backupZip->close();
+
+        $tmpZip = $snapDir . '/download-' . time() . '.zip';
+        $dlUrl = 'https://codeload.github.com/' . $cfg['repo'] . '/zip/refs/heads/' . rawurlencode($cfg['branch']);
+        $fp = fopen($tmpZip, 'wb');
+        $ch = curl_init($dlUrl);
+        curl_setopt_array($ch, [CURLOPT_FILE => $fp, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 60, CURLOPT_HTTPHEADER => ['User-Agent: NexGen-ISP-Updater']]);
+        curl_exec($ch);
+        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        fclose($fp);
+        if ($httpCode < 200 || $httpCode >= 300 || !is_file($tmpZip) || filesize($tmpZip) < 128) {
+            @unlink($tmpZip);
+            respond(['error' => "Failed downloading GitHub archive (HTTP {$httpCode}). No files changed."], 502);
+        }
+        $zip = new ZipArchive();
+        $applied = 0;
+        if ($zip->open($tmpZip) !== true) {
+            @unlink($tmpZip);
+            respond(['error' => 'Invalid GitHub ZIP archive. No files changed.'], 502);
+        }
+        try {
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $name = (string) $zip->getNameIndex($i);
+                if (str_ends_with($name, '/')) continue;
+                $slashPos = strpos($name, '/');
+                $rel = $slashPos !== false ? substr($name, $slashPos + 1) : $name;
+                if (!nexgenSafeZipPath($rel)) continue;
+                $content = $zip->getFromIndex($i);
+                if ($content === false) continue;
+                $dest = $rootDir . '/' . $rel;
+                $parent = dirname($dest);
+                if (!is_dir($parent)) @mkdir($parent, 0755, true);
+                if (@file_put_contents($dest, $content) === false) {
+                    throw new RuntimeException("Write failed for {$rel}");
+                }
+                $applied++;
+            }
+            $zip->close();
+            @unlink($tmpZip);
+            auditLog($pdo, null, $actor['name'], $actor['role'], 'GITHUB_UPDATE_INSTALLED', 'system', $snapId, "Applied {$applied} files from {$cfg['repo']}@{$cfg['branch']}");
+            respond(['ok' => true, 'snapshotId' => $snapId, 'appliedFiles' => $applied]);
+        } catch (Throwable $e) {
+            $zip->close();
+            @unlink($tmpZip);
+            // Automatic rollback from snapshot
+            $rb = new ZipArchive();
+            if ($rb->open($snapPath) === true) {
+                $rb->extractTo($rootDir);
+                $rb->close();
+            }
+            respond(['error' => 'Update failed and was automatically rolled back: ' . $e->getMessage(), 'rolledBackTo' => $snapId], 500);
+        }
+    }
+
+    if ($route === '/admin/system/github/rollback' && $method === 'POST') {
+        $b = getJsonBody();
+        $snapId = trim((string) ($b['snapshotId'] ?? ''));
+        if (!preg_match('/^snap-\d{8}-\d{6}$/', $snapId)) {
+            respond(['error' => 'Invalid snapshot ID.'], 400);
+        }
+        $snapPath = $snapDir . '/' . $snapId . '.zip';
+        if (!is_file($snapPath) || !class_exists('ZipArchive')) {
+            respond(['error' => 'Snapshot not found or ZipArchive unavailable.'], 404);
+        }
+        $rb = new ZipArchive();
+        if ($rb->open($snapPath) !== true) respond(['error' => 'Failed opening rollback snapshot.'], 500);
+        $rb->extractTo($rootDir);
+        $rb->close();
+        auditLog($pdo, null, $actor['name'], $actor['role'], 'GITHUB_UPDATE_ROLLBACK', 'system', $snapId, "Rolled back to {$snapId}");
+        respond(['ok' => true, 'rolledBackTo' => $snapId]);
+    }
+
+    respond(['error' => 'Unknown system ops endpoint.'], 404);
 }
 
 respond(['error' => 'Endpoint not yet mapped in PHP API bridge.', 'route' => $route], 404);

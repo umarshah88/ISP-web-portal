@@ -11,6 +11,7 @@ import {
   useMap,
 } from '@vis.gl/react-google-maps';
 import { ArrowRight, MapPin } from 'lucide-react';
+import { lookupPakistanCityCoords } from '../shared/geo';
 import type { Branch, CoverageArea } from '../shared/types';
 
 interface FiberCoverageMapProps {
@@ -38,12 +39,6 @@ interface MapPinItem {
   details: string;
 }
 
-const CITY_CENTER_COORDS: Record<string, { lat: number; lng: number }> = {
-  sargodha: { lat: 32.0836, lng: 72.6711 },
-  bhagtanwala: { lat: 32.0604, lng: 72.9367 },
-  silanwali: { lat: 31.8253, lng: 72.5419 },
-};
-
 const AREA_OFFSETS: Record<string, { lat: number; lng: number }> = {
   'satellite town block a-d': { lat: 32.0715, lng: 72.6902 },
   'model town bhagtanwala': { lat: 32.0642, lng: 72.9415 },
@@ -53,8 +48,7 @@ const AREA_OFFSETS: Record<string, { lat: number; lng: number }> = {
 };
 
 function resolveCoordsForCity(city: string, idxOffset = 0): { lat: number; lng: number } {
-  const normalized = city.trim().toLowerCase();
-  const base = CITY_CENTER_COORDS[normalized] ?? { lat: 32.03, lng: 72.72 };
+  const base = lookupPakistanCityCoords(city) ?? { lat: 32.03, lng: 72.72 };
   if (idxOffset === 0) return base;
   return {
     lat: base.lat + (idxOffset % 3) * 0.008,

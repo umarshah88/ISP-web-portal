@@ -32,6 +32,23 @@ import {
   validatePortalAccess,
 } from './src/shared/ispRules.ts';
 import {
+  findOverdueCandidates,
+  formatWhatsAppBillingReminder,
+} from './src/shared/billingAutomation.ts';
+import { lookupPakistanCityCoords, normalizeBranchCoords } from './src/shared/geo.ts';
+import {
+  parseEasyPaisaWebhookPayload,
+  parseJazzCashWebhookPayload,
+} from './src/shared/paymentWebhooks.ts';
+import {
+  applyCodeEdits,
+  generateAiCodePlan,
+  listEditableFiles,
+  listSnapshots,
+  readEditableFile,
+  rollbackSnapshot,
+} from './server/aiCodeManager.ts';
+import {
   DEFAULT_ADS_TXT,
   bumpSemver,
   createDefaultSiteCms,
@@ -104,13 +121,45 @@ import type {
 } from './src/shared/types.ts';
 import { runAiManagementCopilot } from './server/aiCopilot.ts';
 import {
+  clearAuthCookie,
   hashPassword,
+  hashPasswordArgon2id,
+  isSameOriginOrCustomHeader,
+  readAuthCookie,
   sanitizeUser,
+  setAuthCookie,
   signSessionToken,
   verifyEnvAdminPasscode,
   verifyPassword,
+  verifyPasswordSmart,
   verifySessionToken,
 } from './server/auth.ts';
+import {
+  checkGitHubUpdates,
+  installGitHubUpdate,
+  listUpdateSnapshots,
+  readGitHubUpdaterConfig,
+  rollbackGitHubUpdate,
+  saveGitHubUpdaterConfig,
+} from './server/githubUpdater.ts';
+import {
+  appCache,
+  brotliCompressionMiddleware,
+  circuitBreakers,
+  createDbBackup,
+  enqueueJob,
+  getJobQueueStatus,
+  getObservabilityMetrics,
+  idempotencyMiddleware,
+  listDbBackups,
+  logStructured,
+  rateLimitMiddleware,
+  requestTimeoutMiddleware,
+  restoreDbBackup,
+  startAutomatedBackupSchedule,
+  tracingAndMetricsMiddleware,
+} from './server/platformInfra.ts';
+import { paginateArray, parsePaginationParams } from './src/shared/pagination.ts';
 import { appendAudit, nextId, readDb, writeDb } from './server/db.ts';
 
 const PORT = 3000;
@@ -204,9 +253,21 @@ interface AuthContext {
 
 function authenticateBearer(req: express.Request): AuthContext | null {
   const authHeader = req.header('authorization') || '';
-  if (!authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
+  let token = '';
+  let usedCookie = false;
+  if (authHeader.startsWith('Bearer ')) {
+    token = authHeader.slice(7).trim();
+  } else {
+    const cookieTok = readAuthCookie(req);
+    if (cookieTok) {
+      token = cookieTok;
+      usedCookie = true;
+    }
+  }
   if (!token) return null;
+  if (usedCookie && !isSameOriginOrCustomHeader(req)) {
+    return null;
+  }
   const payload = verifySessionToken(token);
   if (!payload) return null;
 
@@ -275,10 +336,29 @@ function requireAuthOrApiKey(req: express.Request, res: express.Response): boole
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+  app.use(tracingAndMetricsMiddleware);
+  app.use(requestTimeoutMiddleware(Number(process.env.REQUEST_TIMEOUT_MS || 25_000)));
+  app.use(brotliCompressionMiddleware);
+  app.use(rateLimitMiddleware);
   app.use(express.json({ limit: '5mb' }));
+  app.use(idempotencyMiddleware);
+  startAutomatedBackupSchedule();
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'nexgen-isp-platform', timestamp: new Date().toISOString() });
+    res.json({
+      ok: true,
+      service: 'nexgen-isp-platform',
+      stateless: true,
+      cache: appCache.stats().backend,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   const sanitizePublicBranch = (b: Branch) => ({
@@ -304,14 +384,20 @@ async function startServer() {
     },
   });
 
-  // Public Website & Portal Directory Metadata (strictly non-sensitive public data)
-  app.get('/api/public/site-data', (_req, res) => {
+  // Public Website & Portal Directory Metadata (strictly non-sensitive public data, Redis-cached)
+  app.get('/api/public/site-data', async (_req, res) => {
+    const cacheKey = 'public:site-data:v1';
+    const cached = await appCache.get<Record<string, unknown>>(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.json(cached);
+    }
     const db = readDb();
     const superAdmin = db.users.find((u) => u.role === 'super-admin');
     const hasEnvAdminPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
     const superAdminClaimed = Boolean(superAdmin?.passwordHash) || hasEnvAdminPasscode;
 
-    res.json({
+    const payload = {
       publicBranches: db.branches.filter((b) => b.isActive).map(sanitizePublicBranch),
       publicPackages: db.packages.filter((p) => p.isActive),
       publicCoverageAreas: db.coverageAreas,
@@ -321,7 +407,10 @@ async function startServer() {
         hasEnvAdminPasscode,
         superAdminEmail: superAdmin?.email ?? 'admin@nexgentelecom.pk',
       },
-    });
+    };
+    await appCache.set(cacheKey, payload, 20);
+    res.setHeader('X-Cache', 'MISS');
+    res.json(payload);
   });
 
   // Serve Google AdSense ads.txt dynamically from CMS monetization settings
@@ -439,6 +528,7 @@ async function startServer() {
       details: `Published CMS v${nextVersion} (${bumpType}): ${releaseNote}`,
     });
     writeDb(db);
+    void appCache.invalidatePrefix('public:');
     res.json({
       siteCms: db.siteCms,
       revisions: db.cmsRevisions.map(toRevisionMeta),
@@ -515,6 +605,7 @@ async function startServer() {
       details: `Restored CMS snapshot from v${target.version} as v${nextVersion}`,
     });
     writeDb(db);
+    void appCache.invalidatePrefix('public:');
     res.json({
       siteCms: db.siteCms,
       revisions: db.cmsRevisions.map(toRevisionMeta),
@@ -580,6 +671,7 @@ async function startServer() {
       details: `Reset website CMS content to defaults (saved as v${nextVersion})`,
     });
     writeDb(db);
+    void appCache.invalidatePrefix('public:');
     res.json({
       siteCms: db.siteCms,
       revisions: db.cmsRevisions.map(toRevisionMeta),
@@ -852,7 +944,7 @@ async function startServer() {
   });
 
   // Portal-Scoped Sign In (Super Admin /admin, Manager /manager, Staff /staff, Branch /branch/:code, Customer /portal)
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     const { email, password, portalType, branchCode, portalEntry } = req.body ?? {};
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const rawPassword = String(password || '');
@@ -890,14 +982,27 @@ async function startServer() {
     }
 
     let passwordValid = false;
-    if (user.passwordHash && verifyPassword(rawPassword, user.passwordHash)) {
-      passwordValid = true;
-    } else if (user.role === 'super-admin' && verifyEnvAdminPasscode(rawPassword)) {
+    let rehashedToArgon2 = false;
+    if (user.passwordHash) {
+      const check = await verifyPasswordSmart(rawPassword, user.passwordHash);
+      if (check.valid) {
+        passwordValid = true;
+        if (check.needsRehash) {
+          user.passwordHash = await hashPasswordArgon2id(rawPassword);
+          rehashedToArgon2 = true;
+        }
+      }
+    }
+    if (!passwordValid && user.role === 'super-admin' && verifyEnvAdminPasscode(rawPassword)) {
       passwordValid = true;
     }
 
     if (!passwordValid) {
+      logStructured('warn', 'login_failed', { portal: targetPortal, email: normalizedEmail });
       return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+    if (rehashedToArgon2) {
+      logStructured('info', 'password_rehashed_argon2id', { userId: user.id });
     }
 
     // For /manager and /staff logins without an explicit branch selector, identify branch from user record
@@ -946,6 +1051,8 @@ async function startServer() {
     });
     writeDb(db);
 
+    setAuthCookie(res, token);
+
     res.json({
       token,
       user: sanitizeUser(user),
@@ -956,6 +1063,7 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', (_req, res) => {
+    clearAuthCookie(res);
     res.json({ ok: true });
   });
 
@@ -2135,6 +2243,14 @@ async function startServer() {
         typeof invoiceNotes === 'string' ? invoiceNotes.trim() : '',
       bankAccountsText:
         typeof bankAccountsText === 'string' ? bankAccountsText.trim() : '',
+      ...(() => {
+        const parsed = normalizeBranchCoords(req.body?.latitude, req.body?.longitude);
+        if (parsed.valid && parsed.latitude !== undefined && parsed.longitude !== undefined) {
+          return { latitude: parsed.latitude, longitude: parsed.longitude };
+        }
+        const cityFallback = lookupPakistanCityCoords(String(city).trim());
+        return cityFallback ? { latitude: cityFallback.lat, longitude: cityFallback.lng } : {};
+      })(),
       isActive: true,
       createdAt: new Date().toISOString(),
     };
@@ -2149,6 +2265,7 @@ async function startServer() {
       details: `Added branch ${branch.name}`,
     });
     writeDb(db);
+    void appCache.invalidatePrefix('public:');
     res.status(201).json(branch);
   });
 
@@ -2181,8 +2298,25 @@ async function startServer() {
       socialLinks,
       isActive,
       allowedModules,
+      latitude,
+      longitude,
     } = req.body ?? {};
     if (typeof name === 'string' && name.trim()) branch.name = name.trim();
+    if (latitude !== undefined || longitude !== undefined) {
+      if (latitude === null && longitude === null) {
+        delete branch.latitude;
+        delete branch.longitude;
+      } else {
+        const parsed = normalizeBranchCoords(latitude, longitude);
+        if (!parsed.valid) {
+          return res.status(400).json({ error: 'Invalid branch latitude/longitude coordinates.' });
+        }
+        if (parsed.latitude !== undefined && parsed.longitude !== undefined) {
+          branch.latitude = parsed.latitude;
+          branch.longitude = parsed.longitude;
+        }
+      }
+    }
     if (typeof city === 'string' && city.trim()) branch.city = city.trim();
     if (typeof address === 'string' && address.trim()) branch.address = address.trim();
     if (typeof phone === 'string' && phone.trim()) branch.phone = phone.trim();
@@ -2217,6 +2351,7 @@ async function startServer() {
       details: `Updated details, invoice credentials & gateways for ${branch.name}`,
     });
     writeDb(db);
+    void appCache.invalidatePrefix('public:');
     res.json(branch);
   });
 
@@ -2245,6 +2380,7 @@ async function startServer() {
       details: `Deleted branch ${removed.name}`,
     });
     writeDb(db);
+    void appCache.invalidatePrefix('public:');
     res.json({ ok: true, deletedId: removed.id });
   });
 
@@ -2278,6 +2414,7 @@ async function startServer() {
       details: `Set ${branch.allowedModules.length} enabled modules for ${branch.name}: ${branch.allowedModules.join(', ') || 'Overview only'}`,
     });
     writeDb(db);
+    void appCache.invalidatePrefix('public:');
     res.json(branch);
   });
 
@@ -2692,6 +2829,7 @@ async function startServer() {
     };
     db.packages.push(pkg);
     writeDb(db);
+    void appCache.invalidatePrefix('public:');
     res.status(201).json(pkg);
   });
 
@@ -2753,6 +2891,7 @@ async function startServer() {
     }
     if (typeof isActive === 'boolean') pkg.isActive = isActive;
     writeDb(db);
+    void appCache.invalidatePrefix('public:');
     res.json(pkg);
   });
 
@@ -2778,6 +2917,7 @@ async function startServer() {
     }
     db.packages.splice(idx, 1);
     writeDb(db);
+    void appCache.invalidatePrefix('public:');
     res.json({ ok: true, deletedId: pkg.id });
   });
 
@@ -5493,6 +5633,406 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Safe Geocoding Proxy (OpenStreetMap Nominatim + Pakistan City Fallback)
+  app.get('/api/geo/geocode', async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 180);
+    if (!q) return res.status(400).json({ error: 'Query parameter q is required.' });
+    try {
+      const apiUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=pk&limit=5&q=${encodeURIComponent(q)}`;
+      const resp = await fetch(apiUrl, {
+        headers: {
+          'User-Agent': 'NexGenTelecom-ISP-Platform/1.0',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (resp.ok) {
+        const items = (await resp.json()) as Array<{
+          display_name: string;
+          lat: string;
+          lon: string;
+          address?: { city?: string; town?: string; village?: string; county?: string };
+        }>;
+        if (Array.isArray(items) && items.length > 0) {
+          return res.json({
+            source: 'nominatim',
+            results: items.map((item) => ({
+              displayName: item.display_name,
+              lat: Number.parseFloat(item.lat),
+              lng: Number.parseFloat(item.lon),
+              city:
+                item.address?.city ||
+                item.address?.town ||
+                item.address?.village ||
+                item.address?.county ||
+                '',
+            })),
+          });
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+    const local = lookupPakistanCityCoords(q);
+    if (local) {
+      return res.json({
+        source: 'local_directory',
+        results: [{ displayName: `${q} (City Center)`, lat: local.lat, lng: local.lng, city: q }],
+      });
+    }
+    return res.json({ source: 'none', results: [] });
+  });
+
+  // Server-Only Payment Webhook Secrets (Write-Only; never returned in GET responses)
+  const paymentSecretsPath = path.resolve(process.cwd(), 'data', 'payment-secrets.json');
+  const readPaymentSecrets = (): Record<string, { jazzcashIntegritySalt?: string; easypaisaHashKey?: string }> => {
+    try {
+      if (!fs.existsSync(paymentSecretsPath)) return {};
+      const parsed = JSON.parse(fs.readFileSync(paymentSecretsPath, 'utf8'));
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+  const writePaymentSecrets = (data: Record<string, { jazzcashIntegritySalt?: string; easypaisaHashKey?: string }>) => {
+    fs.mkdirSync(path.dirname(paymentSecretsPath), { recursive: true });
+    fs.writeFileSync(paymentSecretsPath, JSON.stringify(data, null, 2), { mode: 0o600 });
+  };
+  const safeEqualHex = (expectedHex: string, receivedHex: string): boolean => {
+    if (!expectedHex || !receivedHex) return false;
+    const a = Buffer.from(expectedHex.toUpperCase(), 'utf8');
+    const b = Buffer.from(receivedHex.toUpperCase(), 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  };
+
+  app.post('/api/branches/:id/payment-secrets', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'integrations.manage')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const targetId = Number(req.params.id);
+    if (scope.role !== 'super-admin' && scope.branchId !== targetId) {
+      return res.status(403).json({ error: 'Branch isolation violation' });
+    }
+    const db = readDb();
+    const branch = db.branches.find((b) => b.id === targetId);
+    if (!branch) return res.status(404).json({ error: 'Branch not found.' });
+    const secrets = readPaymentSecrets();
+    const prev = secrets[String(targetId)] ?? {};
+    const jcSalt = typeof req.body?.jazzcashIntegritySalt === 'string' ? req.body.jazzcashIntegritySalt.trim() : '';
+    const epKey = typeof req.body?.easypaisaHashKey === 'string' ? req.body.easypaisaHashKey.trim() : '';
+    secrets[String(targetId)] = {
+      ...prev,
+      ...(jcSalt ? { jazzcashIntegritySalt: jcSalt } : {}),
+      ...(epKey ? { easypaisaHashKey: epKey } : {}),
+    };
+    writePaymentSecrets(secrets);
+    appendAudit(db, {
+      branchId: targetId,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'UPDATE_PAYMENT_SECRETS',
+      entityType: 'branch',
+      entityId: branch.prefix,
+      details: 'Updated payment webhook verification secret(s) (write-only).',
+    });
+    writeDb(db);
+    res.json({
+      ok: true,
+      jazzcashSecretConfigured: Boolean(secrets[String(targetId)].jazzcashIntegritySalt),
+      easypaisaSecretConfigured: Boolean(secrets[String(targetId)].easypaisaHashKey),
+    });
+  });
+
+  const settleVerifiedPayment = (
+    db: AppDatabase,
+    evt: {
+      provider: 'jazzcash' | 'easypaisa';
+      transactionRef: string;
+      invoiceOrOrderRef: string;
+      amountPKR: number;
+    },
+    branchIdFilter: number | null
+  ) => {
+    const invoice = db.invoices.find(
+      (inv) =>
+        (inv.invoiceNumber.toUpperCase() === evt.invoiceOrOrderRef.toUpperCase() ||
+          String(inv.id) === evt.invoiceOrOrderRef) &&
+        (branchIdFilter === null || inv.branchId === branchIdFilter)
+    );
+    if (invoice && invoice.status !== 'paid' && invoice.status !== 'void') {
+      invoice.status = 'paid';
+      invoice.paidAt = new Date().toISOString();
+      invoice.paymentMethod = evt.provider;
+      invoice.transactionId = evt.transactionRef;
+      const cust = db.customers.find((c) => c.id === invoice.customerId);
+      if (cust) {
+        if (cust.status === 'suspended') cust.status = 'active';
+        cust.connectionPhase = 'active';
+        cust.radiusExpiry = computeRadiusExtensionDate(cust.radiusExpiry, 30, new Date());
+        if (!db.paymentRecords) db.paymentRecords = [];
+        db.paymentRecords.push({
+          id: nextId(db.paymentRecords),
+          branchId: invoice.branchId,
+          customerId: cust.id,
+          invoiceId: invoice.id,
+          invoiceNumber: invoice.invoiceNumber,
+          purpose: 'invoice',
+          amount: evt.amountPKR || invoice.totalAmount,
+          method: evt.provider,
+          transactionRef: evt.transactionRef,
+          status: 'completed',
+          notes: `Auto-settled via verified ${evt.provider.toUpperCase()} webhook`,
+          createdAt: new Date().toISOString(),
+        });
+        appendAudit(db, {
+          branchId: invoice.branchId,
+          actorName: `${evt.provider.toUpperCase()} Webhook`,
+          actorRole: 'super-admin',
+          action: 'WEBHOOK_INVOICE_PAID',
+          entityType: 'invoice',
+          entityId: invoice.invoiceNumber,
+          details: `Verified payment ${evt.transactionRef} (PKR ${evt.amountPKR || invoice.totalAmount})`,
+        });
+      }
+      return { matched: 'invoice', id: invoice.id, reference: invoice.invoiceNumber };
+    }
+    const pcr = (db.packageChangeRequests ?? []).find(
+      (r) =>
+        r.mpinRequestRef.toUpperCase() === evt.invoiceOrOrderRef.toUpperCase() &&
+        r.status === 'pending_mpin' &&
+        (branchIdFilter === null || r.branchId === branchIdFilter)
+    );
+    if (pcr) {
+      pcr.status = 'approved';
+      pcr.respondedAt = new Date().toISOString();
+      const cust = db.customers.find((c) => c.id === pcr.customerId);
+      if (cust) cust.packageId = pcr.toPackageId;
+      return { matched: 'package_change', id: pcr.id, reference: pcr.mpinRequestRef };
+    }
+    return { matched: 'none', id: null, reference: evt.invoiceOrOrderRef };
+  };
+
+  app.post('/api/webhooks/jazzcash', (req, res) => {
+    const branchIdParam = req.query.branchId ? Number(req.query.branchId) : null;
+    const secrets = readPaymentSecrets();
+    const salt =
+      (branchIdParam ? secrets[String(branchIdParam)]?.jazzcashIntegritySalt : undefined) ||
+      process.env.JAZZCASH_INTEGRITY_SALT?.trim() ||
+      '';
+    if (!salt) {
+      return res.status(503).json({
+        error: 'JazzCash Integrity Salt is not configured on the server for this branch.',
+      });
+    }
+    const evt = parseJazzCashWebhookPayload((req.body ?? {}) as Record<string, unknown>, salt);
+    const expectedHash = crypto
+      .createHmac('sha256', salt)
+      .update(evt.canonicalString)
+      .digest('hex')
+      .toUpperCase();
+    if (!safeEqualHex(expectedHash, evt.receivedHash)) {
+      return res.status(401).json({ error: 'Invalid JazzCash pp_SecureHash signature.' });
+    }
+    if (!evt.paid) {
+      return res.json({ ok: true, settled: false, status: evt.rawStatus });
+    }
+    const db = readDb();
+    const outcome = settleVerifiedPayment(db, evt, branchIdParam);
+    writeDb(db);
+    res.json({ ok: true, settled: outcome.matched !== 'none', outcome });
+  });
+
+  app.post('/api/webhooks/easypaisa', (req, res) => {
+    const branchIdParam = req.query.branchId ? Number(req.query.branchId) : null;
+    const secrets = readPaymentSecrets();
+    const hashKey =
+      (branchIdParam ? secrets[String(branchIdParam)]?.easypaisaHashKey : undefined) ||
+      process.env.EASYPAISA_HASH_KEY?.trim() ||
+      '';
+    if (!hashKey) {
+      return res.status(503).json({
+        error: 'EasyPaisa Hash Key is not configured on the server for this branch.',
+      });
+    }
+    const evt = parseEasyPaisaWebhookPayload((req.body ?? {}) as Record<string, unknown>);
+    const expectedHash = crypto
+      .createHmac('sha256', hashKey)
+      .update(evt.canonicalString)
+      .digest('hex')
+      .toUpperCase();
+    if (!safeEqualHex(expectedHash, evt.receivedHash)) {
+      return res.status(401).json({ error: 'Invalid EasyPaisa webhook signature.' });
+    }
+    if (!evt.paid) {
+      return res.json({ ok: true, settled: false, status: evt.rawStatus });
+    }
+    const db = readDb();
+    const outcome = settleVerifiedPayment(db, evt, branchIdParam);
+    writeDb(db);
+    res.json({ ok: true, settled: outcome.matched !== 'none', outcome });
+  });
+
+  // Automated Monthly Billing & Overdue WhatsApp Reminder Runner (Branch-Scoped)
+  app.post('/api/billing/run-reminders', async (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'invoices.create')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const targetBranchId =
+      scope.role === 'super-admin'
+        ? req.body?.branchId
+          ? Number(req.body.branchId)
+          : null
+        : scope.branchId;
+    const billingMonth = String(req.body?.billingMonth || new Date().toISOString().slice(0, 7)).trim();
+    const generateMissing = req.body?.generateMissing !== false;
+    const graceDays = Number(req.body?.graceDays ?? 5);
+    const autoSuspend = Boolean(req.body?.autoSuspend);
+
+    let generatedInvoices = 0;
+    const targetBranches = db.branches.filter((b) =>
+      targetBranchId === null ? b.isActive : b.id === targetBranchId
+    );
+    if (generateMissing) {
+      for (const branch of targetBranches) {
+        const activeCustomers = db.customers.filter(
+          (c) => c.branchId === branch.id && c.status === 'active'
+        );
+        for (const cust of activeCustomers) {
+          const exists = db.invoices.some(
+            (i) => i.customerId === cust.id && i.billingMonth === billingMonth && i.status !== 'void'
+          );
+          if (exists) continue;
+          const pkg = db.packages.find((p) => p.id === cust.packageId) ?? db.packages[0];
+          if (!pkg) continue;
+          const totals = calculateInvoiceTotals(pkg.price, pkg.taxPercent);
+          const branchInvNums = db.invoices
+            .filter((i) => i.branchId === branch.id)
+            .map((i) => i.invoiceNumber);
+          const invoiceNumber = generateInvoiceNumber(branch.prefix, billingMonth, branchInvNums);
+          const issueDate = new Date().toISOString().slice(0, 10);
+          const dueDate = computeRadiusExtensionDate(issueDate, 7, new Date());
+          db.invoices.push({
+            id: nextId(db.invoices),
+            branchId: branch.id,
+            invoiceNumber,
+            customerId: cust.id,
+            billingMonth,
+            ...totals,
+            status: 'issued',
+            issueDate,
+            dueDate,
+          });
+          generatedInvoices++;
+        }
+      }
+    }
+
+    const scopedInvoices = db.invoices.filter((i) =>
+      targetBranchId === null ? true : i.branchId === targetBranchId
+    );
+    const candidates = findOverdueCandidates(scopedInvoices, db.customers, graceDays, new Date());
+    const secrets = readWaSecrets();
+    let overdueFlagged = 0;
+    let remindersSent = 0;
+    let remindersQueued = 0;
+    let suspendedCount = 0;
+
+    for (const c of candidates) {
+      const inv = db.invoices.find((i) => i.id === c.invoiceId);
+      if (inv && inv.status === 'issued') {
+        inv.status = 'overdue';
+        overdueFlagged++;
+      }
+      const cust = db.customers.find((cu) => cu.id === c.customerId);
+      const branch = db.branches.find((b) => b.id === c.branchId);
+      let didSuspend = false;
+      if (autoSuspend && c.shouldSuspend && cust && cust.status === 'active') {
+        cust.status = 'suspended';
+        suspendedCount++;
+        didSuspend = true;
+      }
+      const msg = formatWhatsAppBillingReminder({
+        customerName: c.customerName,
+        invoiceNumber: c.invoiceNumber,
+        amountPKR: c.totalAmount,
+        dueDate: c.dueDate,
+        daysOverdue: c.daysOverdue,
+        branchName: branch?.name || 'NexGen Telecom',
+        suspended: didSuspend,
+      });
+      let status: 'sent' | 'queued' | 'failed' = 'queued';
+      if (branch?.whatsapp.bridgeUrl && isSafeBridgeUrl(branch.whatsapp.bridgeUrl)) {
+        try {
+          const apiKey = secrets[String(branch.id)] || '';
+          const sessionName = branch.whatsapp.sessionName || `ngt-${branch.code.toLowerCase()}`;
+          const waResp = await fetch(
+            `${branch.whatsapp.bridgeUrl}/api/sessions/${encodeURIComponent(sessionName)}/send`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(apiKey ? { Authorization: `Bearer ${apiKey}`, 'X-Api-Key': apiKey } : {}),
+              },
+              body: JSON.stringify({ to: c.customerPhone, message: msg }),
+              signal: AbortSignal.timeout(8000),
+            }
+          );
+          if (waResp.ok) {
+            status = 'sent';
+            remindersSent++;
+          } else {
+            status = 'failed';
+          }
+        } catch {
+          status = 'queued';
+          remindersQueued++;
+        }
+      } else {
+        remindersQueued++;
+      }
+      db.whatsappLogs.unshift({
+        id: nextId(db.whatsappLogs),
+        branchId: c.branchId,
+        customerId: c.customerId,
+        direction: 'outbound',
+        phoneNumber: c.customerPhone,
+        messageType: didSuspend ? 'suspension' : 'invoice',
+        content: msg,
+        metaMessageId: `wa.auto.${Date.now()}.${c.invoiceId}`,
+        status,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    appendAudit(db, {
+      branchId: targetBranchId,
+      actorName: actor.name,
+      actorRole: scope.role,
+      action: 'BILLING_AUTOMATION_RUN',
+      entityType: 'invoice',
+      entityId: billingMonth,
+      details: `Generated ${generatedInvoices}, overdue ${overdueFlagged}, sent ${remindersSent}, queued ${remindersQueued}, suspended ${suspendedCount}`,
+    });
+    writeDb(db);
+    res.json({
+      ok: true,
+      generatedInvoices,
+      overdueFlagged,
+      remindersSent,
+      remindersQueued,
+      suspendedCount,
+      overdueCandidates: candidates.length,
+    });
+  });
+
   // Gemini AI Operations & Upgrade Copilot
   app.post('/api/ai/manage', async (req, res) => {
     const actor = requireAuth(req, res);
@@ -5519,6 +6059,347 @@ async function startServer() {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'AI Copilot request failed.';
       res.status(500).json({ error: message });
+    }
+  });
+
+  // Super Admin AI Code Studio & Direct Upgrade Manager (Strictly Super Admin Only)
+  const requireSuperAdminCodeAccess = (req: express.Request, res: express.Response) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return null;
+    const scope = getEffectiveScope(actor);
+    if (actor.role !== 'super-admin' || scope.role !== 'super-admin') {
+      res.status(403).json({ error: 'Only Super Admin can access Code Studio & AI Upgrades.' });
+      return null;
+    }
+    return actor;
+  };
+
+  app.get('/api/admin/code/files', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    try {
+      res.json({ files: listEditableFiles() });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list files.' });
+    }
+  });
+
+  app.get('/api/admin/code/file', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    const filePath = String(req.query.path || '');
+    if (!filePath.trim()) {
+      return res.status(400).json({ error: 'Query parameter path is required.' });
+    }
+    try {
+      res.json(readEditableFile(filePath));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to read file.' });
+    }
+  });
+
+  app.put('/api/admin/code/file', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    const filePath = String(req.body?.path || '');
+    const content = req.body?.content;
+    const summary = String(req.body?.summary || `Manual edit: ${filePath}`).trim();
+    if (!filePath.trim() || typeof content !== 'string') {
+      return res.status(400).json({ error: 'Both path and text content are required.' });
+    }
+    try {
+      const result = applyCodeEdits({
+        edits: [{ path: filePath, newContent: content }],
+        summary,
+        actorName: actor.name,
+        source: 'manual_edit',
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save file.' });
+    }
+  });
+
+  app.post('/api/admin/code/ai-plan', async (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    const prompt = String(req.body?.prompt || '').trim();
+    if (!prompt) {
+      return res.status(400).json({ error: 'Please enter a natural-language code or upgrade command.' });
+    }
+    const selectedPaths = Array.isArray(req.body?.selectedPaths)
+      ? req.body.selectedPaths.filter((p: unknown) => typeof p === 'string')
+      : [];
+    try {
+      const plan = await generateAiCodePlan({
+        prompt,
+        selectedPaths,
+        actorName: actor.name,
+      });
+      res.json(plan);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'AI Code Studio request failed.',
+      });
+    }
+  });
+
+  app.post('/api/admin/code/apply', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    const rawEdits = req.body?.edits;
+    const summary = String(req.body?.summary || 'Applied AI Code Studio upgrade').trim();
+    if (!Array.isArray(rawEdits) || rawEdits.length === 0) {
+      return res.status(400).json({ error: 'No edits selected to apply.' });
+    }
+    try {
+      const edits = rawEdits.map((e: { path?: unknown; newContent?: unknown }) => ({
+        path: String(e?.path || ''),
+        newContent: typeof e?.newContent === 'string' ? e.newContent : '',
+      }));
+      const result = applyCodeEdits({
+        edits,
+        summary,
+        actorName: actor.name,
+        source: 'ai_apply',
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to apply edits.' });
+    }
+  });
+
+  app.get('/api/admin/code/history', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    try {
+      res.json({ snapshots: listSnapshots() });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load history.' });
+    }
+  });
+
+  app.post('/api/admin/code/rollback', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    const snapshotId = String(req.body?.snapshotId || '').trim();
+    if (!snapshotId) {
+      return res.status(400).json({ error: 'snapshotId is required.' });
+    }
+    try {
+      const result = rollbackSnapshot({ snapshotId, actorName: actor.name });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Rollback failed.' });
+    }
+  });
+
+  // Paginated v2 Read Endpoints (avoid loading thousands of records at once + N+1-free Map joins)
+  app.get('/api/v2/customers', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'customers.view')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const statusFilter = String(req.query.status || '').trim().toLowerCase();
+    const pkgMap = new Map(db.packages.map((p) => [p.id, p]));
+    const branchMap = new Map(db.branches.map((b) => [b.id, b]));
+    let rows = scopeByBranch(db.customers, scope.role, scope.branchId);
+    if (statusFilter) rows = rows.filter((c) => c.status.toLowerCase() === statusFilter);
+    if (q) {
+      rows = rows.filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          c.customerCode.toLowerCase().includes(q) ||
+          c.phone.toLowerCase().includes(q) ||
+          c.email.toLowerCase().includes(q)
+      );
+    }
+    const { page, limit } = parsePaginationParams(req.query.page, req.query.limit, 25, 100);
+    const paged = paginateArray(
+      rows.map((c) => ({
+        ...c,
+        packageName: pkgMap.get(c.packageId)?.name ?? 'Package',
+        branchName: branchMap.get(c.branchId)?.name ?? 'Branch',
+      })),
+      page,
+      limit
+    );
+    res.setHeader('X-Total-Count', String(paged.pagination.total));
+    res.json(paged);
+  });
+
+  app.get('/api/v2/invoices', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (!hasPermission(scope.role, 'invoices.view')) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const statusFilter = String(req.query.status || '').trim().toLowerCase();
+    const custMap = new Map(db.customers.map((c) => [c.id, c]));
+    let rows = scopeByBranch(db.invoices, scope.role, scope.branchId);
+    if (statusFilter) rows = rows.filter((i) => i.status.toLowerCase() === statusFilter);
+    if (q) {
+      rows = rows.filter((i) => {
+        const cust = custMap.get(i.customerId);
+        return (
+          i.invoiceNumber.toLowerCase().includes(q) ||
+          (cust?.name.toLowerCase().includes(q) ?? false) ||
+          (cust?.customerCode.toLowerCase().includes(q) ?? false)
+        );
+      });
+    }
+    const { page, limit } = parsePaginationParams(req.query.page, req.query.limit, 25, 100);
+    const paged = paginateArray(
+      rows.map((i) => ({
+        ...i,
+        customerName: custMap.get(i.customerId)?.name ?? 'Subscriber',
+        customerCode: custMap.get(i.customerId)?.customerCode ?? '',
+      })),
+      page,
+      limit
+    );
+    res.setHeader('X-Total-Count', String(paged.pagination.total));
+    res.json(paged);
+  });
+
+  app.get('/api/v2/audit-logs', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const scope = getEffectiveScope(actor);
+    if (scope.role !== 'super-admin' && scope.role !== 'branch-manager') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const db = readDb();
+    const rows =
+      scope.role === 'super-admin'
+        ? db.auditLogs
+        : db.auditLogs.filter((a) => a.branchId === scope.branchId);
+    const { page, limit } = parsePaginationParams(req.query.page, req.query.limit, 30, 100);
+    res.json(paginateArray(rows, page, limit));
+  });
+
+  // Super Admin System Ops, Cache, Backups, Job Queue, Observability & GitHub Auto-Updater
+  app.get('/api/admin/system/overview', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    res.json({
+      service: {
+        stateless: true,
+        nodeVersion: process.version,
+        uptimeSec: Math.round(process.uptime()),
+        memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
+        compression: 'brotli + gzip',
+        passwordHashing: 'argon2id (auto-rehash)',
+        secureCookies: 'HttpOnly; Secure; SameSite=None; Partitioned',
+        rateLimiting: 'sliding-window active',
+        idempotency: 'Idempotency-Key active',
+        requestTimeoutMs: Number(process.env.REQUEST_TIMEOUT_MS || 25_000),
+      },
+      cache: appCache.stats(),
+      observability: getObservabilityMetrics(),
+      circuitBreakers: [
+        circuitBreakers.nominatim.snapshot(),
+        circuitBreakers.whatsapp.snapshot(),
+        circuitBreakers.github.snapshot(),
+      ],
+      jobQueue: getJobQueueStatus(),
+      backups: listDbBackups(),
+      githubUpdater: {
+        config: readGitHubUpdaterConfig(),
+        tokenConfigured: Boolean(process.env.GITHUB_TOKEN?.trim()),
+        snapshots: listUpdateSnapshots(),
+      },
+    });
+  });
+
+  app.post('/api/admin/system/cache/flush', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    appCache.invalidatePrefix('');
+    res.json({ ok: true, cache: appCache.stats() });
+  });
+
+  app.post('/api/admin/system/backups', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    const reason = String(req.body?.reason || `manual:${actor.name}`).slice(0, 60);
+    const job = enqueueJob('db_backup', `Database backup (${reason})`, async () => {
+      const created = createDbBackup(reason);
+      return `Backup saved: ${created.id} (${Math.round(created.sizeBytes / 1024)} KB)`;
+    });
+    res.status(202).json({ ok: true, job });
+  });
+
+  app.post('/api/admin/system/backups/restore', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    const backupId = String(req.body?.backupId || '').trim();
+    try {
+      restoreDbBackup(backupId);
+      res.json({ ok: true, restoredId: backupId });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Restore failed.' });
+    }
+  });
+
+  app.post('/api/admin/system/github/config', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    try {
+      const config = saveGitHubUpdaterConfig({
+        owner: String(req.body?.owner || ''),
+        repo: String(req.body?.repo || ''),
+        branch: String(req.body?.branch || 'main'),
+      });
+      res.json({ ok: true, config });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid GitHub repo config.' });
+    }
+  });
+
+  app.get('/api/admin/system/github/check', async (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    try {
+      const status = await checkGitHubUpdates();
+      res.json(status);
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'GitHub check failed.' });
+    }
+  });
+
+  app.post('/api/admin/system/github/install', async (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    try {
+      const result = await installGitHubUpdate({
+        actorName: actor.name,
+        targetSha: req.body?.targetSha ? String(req.body.targetSha) : undefined,
+      });
+      appCache.invalidatePrefix('');
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Update install failed.' });
+    }
+  });
+
+  app.post('/api/admin/system/github/rollback', (req, res) => {
+    const actor = requireSuperAdminCodeAccess(req, res);
+    if (!actor) return;
+    const snapshotId = String(req.body?.snapshotId || '').trim();
+    try {
+      const result = rollbackGitHubUpdate(snapshotId);
+      appCache.invalidatePrefix('');
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Rollback failed.' });
     }
   });
 

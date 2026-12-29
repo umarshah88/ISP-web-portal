@@ -28,6 +28,7 @@ import { CityAvailabilityChecker } from './CityAvailabilityChecker';
 import { PublicCustomModules } from './PublicCustomModules';
 import { PublicFooter } from './PublicFooter';
 import { PublicSubpages } from './PublicSubpages';
+import { ThemeToggleButton, useTheme } from './ThemeContext';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface PublicWebsiteProps {
@@ -70,6 +71,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
   onRegistered,
   externalRegPreselect,
 }) => {
+  const { isDark } = useTheme();
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [regPreselect, setRegPreselect] = useState<{
@@ -127,7 +129,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Strict 3-zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-6 py-3.5">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 sm:gap-6 px-3 sm:px-6 py-3 sm:py-3.5">
           <a
             href="/"
             onClick={(e) => {
@@ -138,9 +140,13 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
             aria-label={`${cms.header.companyName} Home`}
           >
             <img
-              src={headerLogoSrc || '/brand/nexgen-logo-horizontal.png'}
+              src={
+                isDark && !headerLogoSrc
+                  ? '/brand/nexgen-logo-horizontal-dark.png'
+                  : headerLogoSrc || '/brand/nexgen-logo-horizontal.png'
+              }
               alt={cms.header.companyName}
-              className="h-10 w-auto object-contain"
+              className="h-8 sm:h-10 w-auto object-contain"
             />
           </a>
 
@@ -171,12 +177,13 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
             })}
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <PWAInstallButton variant="light" />
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <ThemeToggleButton variant={isDark ? 'dark' : 'light'} />
+            <PWAInstallButton variant={isDark ? 'dark' : 'light'} />
             <button
               type="button"
               onClick={() => onEnterWorkspace('customer')}
-              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-2.5 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {cms.header.customerPortalLabel}
             </button>
@@ -184,7 +191,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
               type="button"
               aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
               onClick={() => setMobileNavOpen((prev) => !prev)}
-              className="md:hidden p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="md:hidden p-1.5 sm:p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
             >
               {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -355,6 +362,8 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                     <img
                       src="/brand/nexgen-mark.png"
                       alt="NexGen Shield Emblem"
+                      loading="lazy"
+                      decoding="async"
                       className="w-12 h-12 object-contain mb-5"
                     />
                     <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-400">
