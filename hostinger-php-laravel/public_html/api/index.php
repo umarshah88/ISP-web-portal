@@ -638,12 +638,38 @@ function sanitizePublicBranchPhp(array $b): array {
 
 // ---------- PUBLIC SITE DATA (EXACT REACT CONTRACT) ----------
 if ($route === '/public/site-data' && $method === 'GET') {
-    $branches = array_map('sanitizePublicBranchPhp', array_map('mapBranch', $pdo->query('SELECT * FROM branches WHERE is_active = 1 ORDER BY id ASC')->fetchAll()));
-    $packages = array_map('mapPackage', $pdo->query('SELECT * FROM packages WHERE is_active = 1 ORDER BY category ASC, speed_mbps ASC')->fetchAll());
-    $coverage = array_map('mapCoverage', $pdo->query('SELECT * FROM coverage_areas ORDER BY city ASC, area_name ASC')->fetchAll());
-    $cmsRow = $pdo->query('SELECT cms_json FROM site_cms WHERE id = 1 LIMIT 1')->fetch();
-    $siteCms = $cmsRow ? json_decode((string) $cmsRow['cms_json'], true) : null;
-    $admin = $pdo->query("SELECT email, password_hash FROM users WHERE role = 'super-admin' ORDER BY id ASC LIMIT 1")->fetch();
+    $branches = [];
+    $packages = [];
+    $coverage = [];
+    $siteCms = null;
+    $admin = null;
+    try {
+        $branches = array_map('sanitizePublicBranchPhp', array_map('mapBranch', $pdo->query('SELECT * FROM branches WHERE is_active = 1 ORDER BY id ASC')->fetchAll()));
+    } catch (Throwable $e) {
+        $branches = [];
+    }
+    try {
+        $packages = array_map('mapPackage', $pdo->query('SELECT * FROM packages WHERE is_active = 1 ORDER BY category ASC, speed_mbps ASC')->fetchAll());
+    } catch (Throwable $e) {
+        $packages = [];
+    }
+    try {
+        $coverage = array_map('mapCoverage', $pdo->query('SELECT * FROM coverage_areas ORDER BY city ASC, area_name ASC')->fetchAll());
+    } catch (Throwable $e) {
+        $coverage = [];
+    }
+    try {
+        $cmsRow = $pdo->query('SELECT cms_json FROM site_cms WHERE id = 1 LIMIT 1')->fetch();
+        $decodedCms = $cmsRow ? json_decode((string) $cmsRow['cms_json'], true) : null;
+        $siteCms = is_array($decodedCms) ? $decodedCms : null;
+    } catch (Throwable $e) {
+        $siteCms = null;
+    }
+    try {
+        $admin = $pdo->query("SELECT email, password_hash FROM users WHERE role = 'super-admin' ORDER BY id ASC LIMIT 1")->fetch();
+    } catch (Throwable $e) {
+        $admin = null;
+    }
     respond([
         'publicBranches' => $branches,
         'publicPackages' => $packages,

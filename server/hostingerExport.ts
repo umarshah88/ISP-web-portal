@@ -232,6 +232,19 @@ export function buildCompleteHostingerZip(db: AppDatabase): Buffer {
 
   // 3. Complete compiled React SPA from dist/ (index.html, assets/*, brand/*, PWA icons)
   const distDir = path.resolve(cwd, 'dist');
+  const distIndexPath = path.join(distDir, 'index.html');
+  const distAssetsPath = path.join(distDir, 'assets');
+  if (!fs.existsSync(distIndexPath) || !fs.existsSync(distAssetsPath)) {
+    throw new Error(
+      'Compiled frontend bundle (dist/index.html and dist/assets/) is missing. Run "npm run build" before downloading the Hostinger ZIP.'
+    );
+  }
+  const distHtml = fs.readFileSync(distIndexPath, 'utf8');
+  if (/\/src\/main\.(tsx|ts)/i.test(distHtml) || !/\/assets\/[^"']+\.js/i.test(distHtml)) {
+    throw new Error(
+      'dist/index.html is not a valid compiled production bundle. Run "npm run build" and try downloading again.'
+    );
+  }
   collectDirectoryEntries(distDir, '', entries, seen, new Set(['src', 'index.php', '.htaccess']));
 
   // 4. Complete source code under source/ (excludes node_modules, .git, data, .env, secrets)

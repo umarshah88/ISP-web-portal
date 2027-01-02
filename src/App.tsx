@@ -84,6 +84,7 @@ import {
   type PublicPageSlug,
 } from './shared/publicRoutes';
 import { ALL_BRANCH_MODULE_KEYS, hasPermission, STAFF_ROLE_LABELS } from './shared/ispRules';
+import { sanitizeSiteCms } from './shared/siteCms';
 import type {
   BlogPost,
   BranchModuleKey,
@@ -405,7 +406,15 @@ export default function App() {
   const fetchSiteData = useCallback(async () => {
     try {
       const payload = await apiRequest<PublicSitePayload>('/api/public/site-data');
-      setSiteData(payload);
+      setSiteData({
+        ...payload,
+        publicBranches: Array.isArray(payload?.publicBranches) ? payload.publicBranches : [],
+        publicPackages: Array.isArray(payload?.publicPackages) ? payload.publicPackages : [],
+        publicCoverageAreas: Array.isArray(payload?.publicCoverageAreas)
+          ? payload.publicCoverageAreas
+          : [],
+        siteCms: sanitizeSiteCms(payload?.siteCms),
+      });
       setSiteError(null);
     } catch (err) {
       setSiteError(err instanceof Error ? err.message : 'Failed to load site directory.');
@@ -686,7 +695,7 @@ export default function App() {
           <BranchPublicPage
             branch={matchedBranch}
             branchCode={route.dedicatedBranchCode}
-            cms={siteData.siteCms}
+            cms={sanitizeSiteCms(siteData.siteCms)}
             branches={siteData.publicBranches}
             packages={siteData.publicPackages}
             coverageAreas={siteData.publicCoverageAreas}
@@ -742,7 +751,7 @@ export default function App() {
         {quotaBanner}
         <PublicWebsite
           activePage={route.publicPage}
-          cms={siteData.siteCms}
+          cms={sanitizeSiteCms(siteData.siteCms)}
           branches={siteData.publicBranches}
           packages={siteData.publicPackages}
           coverageAreas={siteData.publicCoverageAreas}
